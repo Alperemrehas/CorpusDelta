@@ -1,0 +1,180 @@
+You are implementing CorpusDelta POC v0.1.
+
+PURPOSE
+
+Build a local-first web application for comparing very large PDF reports.
+
+Reports belong to document families and years.
+
+Documents from the same family are expected to retain a largely stable
+structure across years. Comparisons between the same family across years
+must therefore be structure-aware and deterministic wherever possible.
+
+Documents from different families can have entirely different structures.
+Comparisons between different families must therefore use semantic
+alignment, retrieval, and evidence-grounded LLM analysis.
+
+CORE PRINCIPLE
+
+Do not treat the LLM as the database, parser, calculator, or comparison
+orchestrator.
+
+Use deterministic code for:
+- parsing
+- structure extraction
+- table extraction
+- numerical calculations
+- matching known structures
+- persistence
+- retrieval
+
+Use the LLM for:
+- semantic relationship validation
+- qualitative comparison
+- interpretation
+- contradiction detection
+- synthesis
+
+Every analytical claim must be traceable to source evidence including
+document, section, and page number.
+
+TECHNOLOGY
+
+Frontend:
+React + TypeScript + Vite + Tailwind
+
+Backend:
+Python 3.12
+FastAPI
+SQLAlchemy
+Alembic
+
+Processing:
+Docling
+Docling HybridChunker
+
+Persistence:
+PostgreSQL
+pgvector
+
+Background jobs:
+Celery
+Redis
+
+Local AI:
+Ollama
+gpt-oss:20b for reasoning/generation
+embeddinggemma for embeddings
+
+Ollama runs outside Docker and is accessed through configurable
+OLLAMA_BASE_URL.
+
+ARCHITECTURE
+
+The application must remain modular.
+
+Core document processing and comparison services must have no dependency
+on React, Langflow, Chainlit, or any agent framework.
+
+Implement two comparison strategies:
+
+1. TEMPORAL
+
+Used when document_a.family_key == document_b.family_key.
+
+Prefer:
+exact structural matching
+→ normalized heading matching
+→ structural fuzzy matching
+→ semantic fallback.
+
+Perform deterministic table and numeric comparisons before invoking the LLM.
+
+2. CROSS_REPORT
+
+Used when document families differ.
+
+Create section/chunk embeddings.
+Retrieve semantic candidates.
+Validate candidate relationships.
+Retrieve supporting evidence.
+Perform evidence-grounded LLM comparison.
+
+LLM OUTPUT
+
+Use structured JSON schemas and validate every model response with Pydantic.
+
+Do not rely on free-form LLM output for internal processing.
+
+INGESTION
+
+Upload
+→ store original
+→ Celery job
+→ Docling parse
+→ save DoclingDocument
+→ extract sections/tables
+→ HybridChunker
+→ embeddings
+→ pgvector
+→ READY.
+
+Do not use the generative LLM during normal document ingestion.
+
+COMPARISON
+
+Comparison requests must run asynchronously using the worker.
+
+Store intermediate comparison items, not only the final report.
+
+Generate the final report through hierarchical synthesis rather than
+sending entire documents to the LLM.
+
+POC SCOPE
+
+One application.
+No authentication.
+No workspace/project hierarchy.
+PDF only.
+Manual family and year metadata.
+Local filesystem storage.
+Local Ollama only.
+Markdown and JSON export.
+
+DO NOT IMPLEMENT
+
+Authentication
+multi-tenancy
+workspaces
+projects
+Langflow
+LangGraph
+Chainlit
+knowledge graph
+Neo4j
+Qdrant
+cloud models
+automatic family classification
+chat
+PDF/DOCX report generation
+advanced chart/image interpretation.
+
+QUALITY
+
+Use type hints.
+Keep services small and independently testable.
+Use dependency injection where appropriate.
+Use Alembic for database changes.
+Provide unit tests for matching and comparison logic.
+Mock Ollama in normal automated tests.
+Handle worker failures cleanly.
+Never swallow exceptions silently.
+Maintain useful structured logs.
+Keep configuration in environment variables.
+Do not hard-code model names, URLs, thresholds, or file locations.
+
+The primary success criterion is not UI completeness.
+
+The POC succeeds when two real large reports can be ingested and both:
+same-family temporal comparison and different-family semantic comparison
+produce detailed, source-traceable analytical results.
