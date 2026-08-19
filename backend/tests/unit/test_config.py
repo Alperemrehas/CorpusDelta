@@ -10,6 +10,14 @@ def test_settings_load_required_values() -> None:
         celery_broker_url="redis://redis:6379/0",
         celery_result_backend="redis://redis:6379/1",
         ollama_base_url="http://host.docker.internal:11434",
+        document_storage_root="/data/documents",
+        max_upload_bytes=1024,
+        upload_stream_chunk_bytes=128,
+        chunk_tokenizer_model="google/embeddinggemma-300m",
+        chunk_max_tokens=1536,
+        hf_home="/cache/huggingface",
+        celery_ingestion_max_retries=3,
+        celery_ingestion_retry_backoff_seconds=30,
     )
 
     assert settings.database_url.endswith("/app")
@@ -23,6 +31,14 @@ def test_missing_required_settings_fail(monkeypatch: pytest.MonkeyPatch) -> None
         "CELERY_BROKER_URL",
         "CELERY_RESULT_BACKEND",
         "OLLAMA_BASE_URL",
+        "DOCUMENT_STORAGE_ROOT",
+        "MAX_UPLOAD_BYTES",
+        "UPLOAD_STREAM_CHUNK_BYTES",
+        "CHUNK_TOKENIZER_MODEL",
+        "CHUNK_MAX_TOKENS",
+        "HF_HOME",
+        "CELERY_INGESTION_MAX_RETRIES",
+        "CELERY_INGESTION_RETRY_BACKOFF_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 

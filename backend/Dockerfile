@@ -18,5 +18,18 @@ FROM base AS development
 RUN uv sync --frozen
 CMD ["uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
+FROM base AS worker
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libgl1 \
+        libglib2.0-0 \
+        libxcb1 \
+    && rm -rf /var/lib/apt/lists/*
+RUN uv sync --frozen --extra ingestion --no-dev
+
+FROM worker AS worker-development
+RUN uv sync --frozen --extra ingestion
+CMD ["celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
+
 FROM base AS production
 CMD ["uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000"]

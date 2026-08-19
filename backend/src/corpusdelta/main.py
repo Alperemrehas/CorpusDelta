@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
+from corpusdelta.api.routes.documents import router as documents_router
 from corpusdelta.api.routes.health import database_unavailable_response, router
 from corpusdelta.core.config import get_settings
 from corpusdelta.core.logging import configure_logging
@@ -21,6 +22,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="CorpusDelta API", version="0.1.0", lifespan=lifespan)
     app.include_router(router, prefix="/api")
+    app.include_router(documents_router, prefix="/api")
 
     @app.exception_handler(SQLAlchemyError)
     def handle_database_error(_: Request, error: SQLAlchemyError) -> Response:
