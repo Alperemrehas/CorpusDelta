@@ -24,5 +24,9 @@ celery_app.conf.update(
         "corpusdelta.worker.tasks.ingest_document",
         "corpusdelta.worker.tasks.embed_document",
         "corpusdelta.worker.tasks.compare_temporal",
+        "corpusdelta.worker.tasks.interpret_comparison",
     ),
+    task_routes={
+        "corpusdelta.interpret_comparison": {"queue": settings.celery_analysis_queue},
+    },
 )

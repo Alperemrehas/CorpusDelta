@@ -248,6 +248,7 @@ def test_modified_section_groups_table_and_numeric_facts_without_numeric_packets
     assert len(result.packets) == 1
     packet = result.packets[0]
     assert packet.packet_type == "SECTION"
+    assert packet.sequence == 1
     assert len(packet.numeric_facts) == 3
     assert all(fact.numeric_fact_id.startswith("numeric:") for fact in packet.numeric_facts)
     assert {finding.item_type for finding in packet.findings} == {"SECTION", "TABLE"}

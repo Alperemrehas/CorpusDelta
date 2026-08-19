@@ -130,6 +130,7 @@ services:
         "corpusdelta.worker.celery_app:celery_app",
         "worker",
         "--loglevel=INFO",
+        "--queues=celery",
       ]
     environment: *backend_environment
     extra_hosts:
@@ -137,6 +138,38 @@ services:
     volumes:
       - ./backend:/app
       - worker_venv:/opt/venv
+      - document_data:/data
+      - huggingface_cache:/cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  analysis-worker:
+    build:
+      context: ./backend
+      target: worker-development
+    command:
+      [
+        "uv",
+        "run",
+        "--extra",
+        "ingestion",
+        "celery",
+        "-A",
+        "corpusdelta.worker.celery_app:celery_app",
+        "worker",
+        "--loglevel=INFO",
+        "--queues=${CELERY_ANALYSIS_QUEUE:-analysis}",
+        "--concurrency=${ANALYSIS_WORKER_CONCURRENCY:-1}",
+      ]
+    environment: *backend_environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend:/app
+      - analysis_worker_venv:/opt/venv
       - document_data:/data
       - huggingface_cache:/cache/huggingface
     depends_on:
@@ -172,6 +205,7 @@ volumes:
   redis_data:
   backend_venv:
   worker_venv:
+  analysis_worker_venv:
   frontend_node_modules:
   document_data:
   huggingface_cache:

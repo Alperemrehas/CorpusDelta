@@ -31,3 +31,32 @@ def test_deterministic_comparison_failure_is_terminal(monkeypatch: pytest.Monkey
     comparison_id = uuid.uuid4()
     task_module.compare_temporal.apply(args=[str(comparison_id)], throw=True)
     terminal.assert_called_once_with(comparison_id, "invalid comparison")
+
+
+def test_ready_comparison_auto_dispatches_interpretation(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = Mock()
+    dispatch = Mock()
+    monkeypatch.setattr(task_module, "TemporalComparisonService", Mock(return_value=service))
+    monkeypatch.setattr(task_module, "request_interpretation", dispatch)
+    comparison_id = uuid.uuid4()
+
+    task_module.compare_temporal.apply(args=[str(comparison_id)], throw=True)
+
+    service.process.assert_called_once_with(comparison_id)
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args[0] == comparison_id
+
+
+def test_auto_interpretation_failure_does_not_fail_ready_comparison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = Mock()
+    dispatch = Mock(side_effect=RuntimeError("broker detail"))
+    terminal = Mock()
+    monkeypatch.setattr(task_module, "TemporalComparisonService", Mock(return_value=service))
+    monkeypatch.setattr(task_module, "request_interpretation", dispatch)
+    monkeypatch.setattr(task_module, "mark_comparison_failed", terminal)
+
+    task_module.compare_temporal.apply(args=[str(uuid.uuid4())], throw=True)
+
+    terminal.assert_not_called()
