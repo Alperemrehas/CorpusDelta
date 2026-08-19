@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,18 @@ class Settings(BaseSettings):
     celery_broker_url: str = Field(min_length=1)
     celery_result_backend: str = Field(min_length=1)
     ollama_base_url: str = Field(min_length=1)
+    ollama_embedding_model: str = Field(min_length=1)
+    embedding_dimension: int = Field(gt=0)
+    embedding_batch_size: int = Field(gt=0)
+    embedding_connect_timeout_seconds: float = Field(gt=0)
+    embedding_read_timeout_seconds: float = Field(gt=0)
+    embedding_http_max_retries: int = Field(ge=0)
+    embedding_http_retry_backoff_seconds: float = Field(gt=0)
+    celery_embedding_max_retries: int = Field(ge=0)
+    celery_embedding_retry_backoff_seconds: int = Field(gt=0)
+    embedding_document_template: str = Field(min_length=1)
+    embedding_query_template: str = Field(min_length=1)
+    embedding_input_format_version: int = Field(gt=0)
     log_level: str = "INFO"
     document_storage_root: str = Field(min_length=1)
     max_upload_bytes: int = Field(gt=0)
@@ -27,6 +39,35 @@ class Settings(BaseSettings):
     hf_home: str = Field(min_length=1)
     celery_ingestion_max_retries: int = Field(ge=0)
     celery_ingestion_retry_backoff_seconds: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_embedding_configuration(self) -> "Settings":
+        if self.embedding_dimension != 768:
+            raise ValueError("EMBEDDING_DIMENSION must be 768 for the current vector schema")
+        self._validate_template(
+            self.embedding_document_template,
+            required={"title", "text"},
+            name="EMBEDDING_DOCUMENT_TEMPLATE",
+        )
+        self._validate_template(
+            self.embedding_query_template,
+            required={"query"},
+            name="EMBEDDING_QUERY_TEMPLATE",
+        )
+        return self
+
+    @staticmethod
+    def _validate_template(template: str, *, required: set[str], name: str) -> None:
+        import string
+
+        fields = {
+            field_name
+            for _, field_name, _, _ in string.Formatter().parse(template)
+            if field_name is not None
+        }
+        if fields != required:
+            expected = ", ".join(sorted(required))
+            raise ValueError(f"{name} must contain exactly these placeholders: {expected}")
 
 
 @lru_cache

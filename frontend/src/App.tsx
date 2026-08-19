@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getDocument, listDocuments, retryDocument, type DocumentDetail, type DocumentSummary } from './api/documents'
+import { generateEmbeddings, getEmbeddingStatus, type EmbeddingStatusResponse } from './api/embeddings'
 import { DocumentDetails } from './components/DocumentDetails'
 import { DocumentList } from './components/DocumentList'
 import { DocumentUpload } from './components/DocumentUpload'
 import { SystemStatus } from './components/SystemStatus'
+import { SemanticSearch } from './components/SemanticSearch'
 
 export default function App() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<DocumentDetail | null>(null)
   const [retrying, setRetrying] = useState(false)
+  const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
+  const [indexing, setIndexing] = useState(false)
 
   const refresh = useCallback(async () => {
     const result = await listDocuments()
     setDocuments(result.items)
-    if (selectedId) setDetail(await getDocument(selectedId))
+    if (selectedId) {
+      const selected = await getDocument(selectedId)
+      setDetail(selected)
+      if (selected.status === 'READY') {
+        setEmbeddingStatus(await getEmbeddingStatus(selectedId))
+      }
+    }
   }, [selectedId])
 
   useEffect(() => {
@@ -27,9 +37,28 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [documents, refresh])
 
+  useEffect(() => {
+    if (embeddingStatus?.status !== 'PROCESSING') return
+    const timer = window.setInterval(() => void refresh().catch(() => undefined), 3000)
+    return () => window.clearInterval(timer)
+  }, [embeddingStatus, refresh])
+
   async function selectDocument(id: string) {
     setSelectedId(id)
-    setDetail(await getDocument(id))
+    const selected = await getDocument(id)
+    setDetail(selected)
+    setEmbeddingStatus(selected.status === 'READY' ? await getEmbeddingStatus(id) : null)
+  }
+
+  async function indexDocument() {
+    if (!selectedId) return
+    setIndexing(true)
+    try {
+      setEmbeddingStatus(await generateEmbeddings(selectedId))
+      await refresh()
+    } finally {
+      setIndexing(false)
+    }
   }
 
   async function retry() {
@@ -58,7 +87,8 @@ export default function App() {
         <DocumentUpload onUploaded={() => void refresh()} />
         <SystemStatus />
         <DocumentList documents={documents} selectedId={selectedId} onSelect={(id) => void selectDocument(id)} />
-        <DocumentDetails document={detail} retrying={retrying} onRetry={() => void retry()} />
+        <DocumentDetails document={detail} retrying={retrying} onRetry={() => void retry()} embeddingStatus={embeddingStatus} indexing={indexing} onIndex={() => void indexDocument()} />
+        <SemanticSearch documents={documents} />
       </div>
     </main>
   )

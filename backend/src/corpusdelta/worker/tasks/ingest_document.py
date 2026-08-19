@@ -10,6 +10,7 @@ from corpusdelta.db.session import SessionLocal, engine
 from corpusdelta.models.document import DocumentStatus
 from corpusdelta.repositories.documents import DocumentRepository
 from corpusdelta.services.docling_adapter import DeterministicIngestionError
+from corpusdelta.services.embedding_jobs import enqueue_embedding
 from corpusdelta.services.ingestion import IngestionService, TransientIngestionError
 from corpusdelta.worker.celery_app import celery_app
 
@@ -47,6 +48,15 @@ def ingest_document(task: Task, document_id: str) -> None:
     service = IngestionService(engine, SessionLocal, settings)
     try:
         service.process(parsed_id)
+        with SessionLocal() as session:
+            document = DocumentRepository(session).get(parsed_id)
+            if (
+                document is not None
+                and document.status == DocumentStatus.READY.value
+                and document.embedding_status == "PENDING"
+                and not enqueue_embedding(document, session)
+            ):
+                logger.warning("Embedding publication failed for document %s", parsed_id)
     except DeterministicIngestionError as error:
         logger.exception("Deterministic ingestion failure for document %s", parsed_id)
         mark_terminal_failure(parsed_id, str(error))

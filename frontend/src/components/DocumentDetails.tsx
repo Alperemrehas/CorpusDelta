@@ -1,13 +1,21 @@
 import type { DocumentDetail } from '../api/documents'
+import type { EmbeddingStatusResponse } from '../api/embeddings'
+import { EmbeddingStatus } from './EmbeddingStatus'
 
 export function DocumentDetails({
   document,
   retrying,
   onRetry,
+  embeddingStatus,
+  indexing,
+  onIndex,
 }: {
   document: DocumentDetail | null
   retrying: boolean
   onRetry: () => void
+  embeddingStatus: EmbeddingStatusResponse | null
+  indexing: boolean
+  onIndex: () => void
 }) {
   if (!document) {
     return (
@@ -35,6 +43,9 @@ export function DocumentDetails({
         <button className="mt-5 rounded-lg border border-slate-600 px-4 py-2 text-sm" onClick={onRetry} disabled={retrying}>
           {retrying ? 'Retrying…' : 'Retry processing'}
         </button>
+      )}
+      {document.status === 'READY' && (
+        <EmbeddingStatus status={embeddingStatus} busy={indexing} onGenerate={onIndex} />
       )}
     </section>
   )

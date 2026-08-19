@@ -110,14 +110,25 @@ INGESTION
 
 Upload
 → store original
-→ Celery job
+→ Celery ingestion job
 → Docling parse
 → save DoclingDocument
 → extract sections/tables
 → HybridChunker
-→ embeddings
+→ ingestion READY.
+
+Indexing is a separate recoverable lifecycle:
+
+ingestion READY
+→ automatic or manual Celery embedding job
+→ title-aware EmbeddingGemma inputs over persisted contextualized chunks
 → pgvector
-→ READY.
+→ embedding READY.
+
+Embedding rows retain source and embedding-configuration fingerprints plus the resolved Ollama
+model digest. Changing the model, digest, dimension, or document input template requires
+re-indexing. Milestone 3 uses exact cosine retrieval as its correctness baseline and does not
+reparse PDFs or rechunk documents.
 
 Do not use the generative LLM during normal document ingestion.
 
