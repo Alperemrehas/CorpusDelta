@@ -39,6 +39,14 @@ services:
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DOCUMENT_STORAGE_ROOT: ${DOCUMENT_STORAGE_ROOT:-/data/documents}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-2147483648}
+      UPLOAD_STREAM_CHUNK_BYTES: ${UPLOAD_STREAM_CHUNK_BYTES:-1048576}
+      CHUNK_TOKENIZER_MODEL: ${CHUNK_TOKENIZER_MODEL:-google/embeddinggemma-300m}
+      CHUNK_MAX_TOKENS: ${CHUNK_MAX_TOKENS:-1536}
+      HF_HOME: ${HF_HOME:-/cache/huggingface}
+      CELERY_INGESTION_MAX_RETRIES: ${CELERY_INGESTION_MAX_RETRIES:-3}
+      CELERY_INGESTION_RETRY_BACKOFF_SECONDS: ${CELERY_INGESTION_RETRY_BACKOFF_SECONDS:-30}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -46,6 +54,7 @@ services:
     volumes:
       - ./backend:/app
       - backend_venv:/opt/venv
+      - document_data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -65,14 +74,16 @@ services:
   worker:
     build:
       context: ./backend
-      target: development
+      target: worker-development
     command: ["celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
     environment: *backend_environment
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./backend:/app
-      - backend_venv:/opt/venv
+      - worker_venv:/opt/venv
+      - document_data:/data
+      - huggingface_cache:/cache/huggingface
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,4 +116,7 @@ volumes:
   postgres_data:
   redis_data:
   backend_venv:
+  worker_venv:
   frontend_node_modules:
+  document_data:
+  huggingface_cache:

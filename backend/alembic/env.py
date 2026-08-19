@@ -5,6 +5,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from corpusdelta.core.config import get_settings
 from corpusdelta.db.base import Base
+from corpusdelta.models import document  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

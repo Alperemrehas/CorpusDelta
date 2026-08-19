@@ -1,8 +1,50 @@
+import { useCallback, useEffect, useState } from 'react'
+import { getDocument, listDocuments, retryDocument, type DocumentDetail, type DocumentSummary } from './api/documents'
+import { DocumentDetails } from './components/DocumentDetails'
+import { DocumentList } from './components/DocumentList'
+import { DocumentUpload } from './components/DocumentUpload'
 import { SystemStatus } from './components/SystemStatus'
 
 export default function App() {
+  const [documents, setDocuments] = useState<DocumentSummary[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detail, setDetail] = useState<DocumentDetail | null>(null)
+  const [retrying, setRetrying] = useState(false)
+
+  const refresh = useCallback(async () => {
+    const result = await listDocuments()
+    setDocuments(result.items)
+    if (selectedId) setDetail(await getDocument(selectedId))
+  }, [selectedId])
+
+  useEffect(() => {
+    void refresh().catch(() => undefined)
+  }, [refresh])
+
+  useEffect(() => {
+    if (!documents.some((document) => ['UPLOADED', 'PROCESSING'].includes(document.status))) return
+    const timer = window.setInterval(() => void refresh().catch(() => undefined), 3000)
+    return () => window.clearInterval(timer)
+  }, [documents, refresh])
+
+  async function selectDocument(id: string) {
+    setSelectedId(id)
+    setDetail(await getDocument(id))
+  }
+
+  async function retry() {
+    if (!selectedId) return
+    setRetrying(true)
+    try {
+      await retryDocument(selectedId)
+      await refresh()
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-6 py-16">
+    <main className="mx-auto min-h-screen max-w-6xl px-6 py-16">
       <p className="mb-4 font-mono text-sm uppercase tracking-[0.25em] text-cyan-300">
         Local-first document intelligence
       </p>
@@ -12,8 +54,12 @@ export default function App() {
       <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-300">
         A traceable foundation for comparing large reports across editions and families.
       </p>
-      <SystemStatus />
+      <div className="mt-12 grid gap-6 lg:grid-cols-2">
+        <DocumentUpload onUploaded={() => void refresh()} />
+        <SystemStatus />
+        <DocumentList documents={documents} selectedId={selectedId} onSelect={(id) => void selectDocument(id)} />
+        <DocumentDetails document={detail} retrying={retrying} onRetry={() => void retry()} />
+      </div>
     </main>
   )
 }
-

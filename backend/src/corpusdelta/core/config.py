@@ -19,6 +19,14 @@ class Settings(BaseSettings):
     celery_result_backend: str = Field(min_length=1)
     ollama_base_url: str = Field(min_length=1)
     log_level: str = "INFO"
+    document_storage_root: str = Field(min_length=1)
+    max_upload_bytes: int = Field(gt=0)
+    upload_stream_chunk_bytes: int = Field(gt=0)
+    chunk_tokenizer_model: str = Field(min_length=1)
+    chunk_max_tokens: int = Field(gt=0)
+    hf_home: str = Field(min_length=1)
+    celery_ingestion_max_retries: int = Field(ge=0)
+    celery_ingestion_retry_backoff_seconds: int = Field(gt=0)
 
 
 @lru_cache
