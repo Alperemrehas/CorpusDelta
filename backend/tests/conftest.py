@@ -27,6 +27,15 @@ os.environ.setdefault("CHUNK_MAX_TOKENS", "1536")
 os.environ.setdefault("HF_HOME", "/tmp/corpusdelta-test-hf")
 os.environ.setdefault("CELERY_INGESTION_MAX_RETRIES", "3")
 os.environ.setdefault("CELERY_INGESTION_RETRY_BACKOFF_SECONDS", "1")
+os.environ.setdefault("COMPARISON_ALGORITHM_VERSION", "1")
+os.environ.setdefault("SECTION_FUZZY_SIMILARITY_THRESHOLD", "0.82")
+os.environ.setdefault("SECTION_SEMANTIC_SIMILARITY_THRESHOLD", "0.78")
+os.environ.setdefault("SECTION_ALIGNMENT_AMBIGUITY_MARGIN", "0.05")
+os.environ.setdefault("SECTION_POSITION_CHANGE_THRESHOLD", "0.15")
+os.environ.setdefault("TABLE_HEADER_SIMILARITY_THRESHOLD", "0.80")
+os.environ.setdefault("COMPARISON_SEMANTIC_TOP_K", "5")
+os.environ.setdefault("CELERY_COMPARISON_MAX_RETRIES", "3")
+os.environ.setdefault("CELERY_COMPARISON_RETRY_BACKOFF_SECONDS", "1")
 
 from corpusdelta.main import create_app  # noqa: E402
 

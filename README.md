@@ -135,6 +135,27 @@ curl --request POST http://localhost:8000/api/search \
 Search returns evidence chunks with document, section, page, and Docling-reference metadata. It does
 not generate an answer or call a generative model.
 
+## Temporal comparison
+
+The temporal comparison workspace accepts two ingestion-READY reports with the same family and
+different years. CorpusDelta canonicalizes the direction from older to newer, runs the work in
+Celery, and persists section, table, numeric, and evidence items. Structural matching and Decimal
+numeric calculations are deterministic. Current vectors are used only as a bounded fallback for
+unresolved sections; no generative model is called.
+
+```bash
+curl --request POST http://localhost:8000/api/comparisons \
+  --header 'Content-Type: application/json' \
+  --data '{"document_a_id":"<older-id>","document_b_id":"<newer-id>"}'
+
+curl http://localhost:8000/api/comparisons/<comparison-id>/status
+curl 'http://localhost:8000/api/comparisons/<comparison-id>/items?limit=500'
+```
+
+Repeated requests reuse an identical active or READY snapshot. If document content or semantic-index
+currentness changes, a new comparison identity is created. Failed comparisons can be retried with
+`POST /api/comparisons/{id}/process`.
+
 ## Health checks
 
 - `GET /api/health` is process liveness and never queries a dependency.

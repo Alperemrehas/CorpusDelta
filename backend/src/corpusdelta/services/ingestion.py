@@ -112,6 +112,7 @@ class IngestionService:
                         structured_data=table.structured_data,
                         markdown=table.markdown,
                         provenance=table.provenance,
+                        section_id=table.section_id,
                     )
                 )
             for chunk in parsed.chunks:

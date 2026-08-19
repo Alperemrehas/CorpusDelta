@@ -6,6 +6,7 @@ import { DocumentList } from './components/DocumentList'
 import { DocumentUpload } from './components/DocumentUpload'
 import { SystemStatus } from './components/SystemStatus'
 import { SemanticSearch } from './components/SemanticSearch'
+import { TemporalComparison } from './components/TemporalComparison'
 
 export default function App() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
@@ -89,6 +90,7 @@ export default function App() {
         <DocumentList documents={documents} selectedId={selectedId} onSelect={(id) => void selectDocument(id)} />
         <DocumentDetails document={detail} retrying={retrying} onRetry={() => void retry()} embeddingStatus={embeddingStatus} indexing={indexing} onIndex={() => void indexDocument()} />
         <SemanticSearch documents={documents} />
+        <TemporalComparison documents={documents} />
       </div>
     </main>
   )

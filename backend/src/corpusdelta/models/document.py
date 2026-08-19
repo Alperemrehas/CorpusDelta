@@ -142,6 +142,9 @@ class DocumentTable(Base):
     document_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), index=True
     )
+    section_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("document_sections.id", ondelete="SET NULL"), index=True
+    )
     ordinal: Mapped[int] = mapped_column(Integer)
     docling_ref: Mapped[str | None] = mapped_column(Text)
     caption: Mapped[str | None] = mapped_column(Text)
@@ -153,6 +156,7 @@ class DocumentTable(Base):
     provenance: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
 
     document: Mapped[Document] = relationship(back_populates="tables")
+    section: Mapped[DocumentSection | None] = relationship()
 
 
 class DocumentChunk(Base):

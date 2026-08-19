@@ -28,6 +28,7 @@ class ExtractedTable:
     structured_data: list[Any]
     markdown: str
     provenance: list[dict[str, Any]]
+    section_id: uuid.UUID | None = None
 
 
 @dataclass

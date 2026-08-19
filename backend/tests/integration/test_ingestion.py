@@ -49,6 +49,9 @@ def test_migration_created_ingestion_schema() -> None:
         "document_tables",
         "document_chunks",
         "chunk_embeddings",
+        "comparisons",
+        "comparison_items",
+        "comparison_evidence",
     } <= tables
     indexes = {index["name"] for index in inspector.get_indexes("documents")}
     assert "uq_documents_active_content" in indexes
@@ -76,7 +79,8 @@ def test_upload_persists_file_and_enqueues(
     assert body["status"] == "UPLOADED"
     assert body["family_key"] == "report_a"
     assert (tmp_path / body["id"] / "source.pdf").exists()
-    assert client.get("/api/documents").json()["total"] == 1
+    listed = client.get("/api/documents").json()
+    assert any(item["id"] == body["id"] for item in listed["items"])
     assert client.get(f"/api/documents/{body['id']}/status").status_code == 200
 
 

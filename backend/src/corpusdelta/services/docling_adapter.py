@@ -52,7 +52,7 @@ class DoclingDocumentParser:
             document.save_as_json(filename=partial)
             os.replace(partial, destination)
             sections, item_sections = self._extract_sections(document, title)
-            tables = self._extract_tables(document)
+            tables = self._extract_tables(document, item_sections)
             chunks = self._extract_chunks(document, item_sections)
         except TokenizerUnavailableError:
             self.storage.remove_derived_artifacts(document_id)
@@ -120,7 +120,9 @@ class DoclingDocumentParser:
                 item_sections[item_ref] = current.id
         return sections, item_sections
 
-    def _extract_tables(self, document: Any) -> list[ExtractedTable]:
+    def _extract_tables(
+        self, document: Any, item_sections: dict[str, uuid.UUID]
+    ) -> list[ExtractedTable]:
         tables: list[ExtractedTable] = []
         for ordinal, table in enumerate(document.tables):
             provenance, page_start, page_end = provenance_payload(table)
@@ -139,6 +141,7 @@ class DoclingDocumentParser:
                     structured_data=[[self._json_value(value) for value in row] for row in rows],
                     markdown=table.export_to_markdown(doc=document),
                     provenance=provenance,
+                    section_id=item_sections.get(str(getattr(table, "self_ref", ""))),
                 )
             )
         return tables
