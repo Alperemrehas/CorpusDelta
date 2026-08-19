@@ -44,3 +44,19 @@ def test_missing_required_settings_fail(monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_analysis_settings_defaults_and_validation() -> None:
+    settings = Settings()
+
+    assert settings.ollama_analysis_model == "gpt-oss:20b"
+    assert settings.auto_interpret_comparisons is True
+    assert settings.analysis_temperature == 0
+    assert settings.analysis_think_level == "medium"
+    assert settings.celery_analysis_queue == "analysis"
+    assert settings.analysis_worker_concurrency == 1
+
+
+def test_analysis_think_level_rejects_unknown_value() -> None:
+    with pytest.raises(ValidationError, match="ANALYSIS_THINK_LEVEL"):
+        Settings(analysis_think_level="extreme")
