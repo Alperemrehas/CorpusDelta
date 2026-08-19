@@ -43,6 +43,7 @@ markers = [
   "integration: requires the Docker Compose PostgreSQL service",
   "docling: requires Docling and the prepared tokenizer cache",
   "ollama: requires host Ollama with embeddinggemma and migrated PostgreSQL",
+  "analysis_llm: requires host Ollama with the configured analysis model",
 ]
 
 [tool.ruff]
