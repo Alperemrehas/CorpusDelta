@@ -11,6 +11,7 @@ from corpusdelta.models.document import (
     DocumentSection,
     DocumentStatus,
     DocumentTable,
+    EmbeddingStatus,
 )
 from corpusdelta.repositories.documents import DocumentRepository
 from corpusdelta.services.docling_adapter import DoclingDocumentParser
@@ -131,4 +132,14 @@ class IngestionService:
             document.page_count = parsed.page_count
             document.extracted_metadata = parsed.metadata
             document.docling_path = parsed.docling_relative_path
+            document.embedding_status = EmbeddingStatus.PENDING.value
+            document.embedding_model = None
+            document.embedding_model_digest = None
+            document.embedding_dimension = None
+            document.embedding_config_fingerprint = None
+            document.embedding_task_id = None
+            document.embedding_attempt_id = None
+            document.embedding_error_message = None
+            document.embedding_started_at = None
+            document.embedding_completed_at = None
             repository.mark_ready(document)

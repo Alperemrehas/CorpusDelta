@@ -1,16 +1,17 @@
 # CorpusDelta
 
 CorpusDelta is a local-first proof of concept for comparing very large PDF reports with
-source-traceable results. Milestone 2 adds asynchronous PDF ingestion with Docling while retaining
-the FastAPI, PostgreSQL, Redis/Celery, and React foundation.
+source-traceable results. Milestone 3 adds local EmbeddingGemma indexing and exact semantic
+retrieval over the evidence chunks produced by Docling.
 
-Ollama runs natively on the host. Milestone 1 records its base URL but does not connect to it.
+Ollama runs natively on the host and is reached through `OLLAMA_BASE_URL`.
 
 ## Prerequisites
 
 - Docker Desktop or Docker Engine with Docker Compose
 - `curl` for the optional command-line smoke checks
 - Optional host tooling: Python 3.12 with `uv`, and Node.js 22 with npm
+- Ollama 0.11.10 or newer with `embeddinggemma` installed
 
 ## First-time setup
 
@@ -58,6 +59,13 @@ Open the frontend at <http://localhost:5173>. The API documentation is available
 The backend intentionally depends only on PostgreSQL. The Celery worker depends on PostgreSQL
 and Redis. Consequently, Redis failure does not make the HTTP API unavailable.
 
+Prepare the host-native embedding model separately:
+
+```bash
+ollama pull embeddinggemma
+curl --fail http://localhost:11434/api/tags
+```
+
 ## Document ingestion
 
 The frontend provides upload, status, document-list, detail, and failed-processing retry controls.
@@ -93,6 +101,40 @@ docker compose logs -f worker
 docker compose exec backend find /data/documents -maxdepth 2 -type f
 ```
 
+## Embedding and semantic search
+
+When ingestion reaches `READY`, the worker attempts to enqueue a separate embedding job. Embedding
+state is independent: `PENDING`, `PROCESSING`, `READY`, or `FAILED`. Failed publication or indexing
+does not change ingestion readiness, and the frontend provides manual generation and retry actions.
+
+Embedding input uses the stored document title and contextualized chunk text without changing the
+canonical chunk:
+
+```text
+title: {document.title} | text: {contextualized_text}
+```
+
+Each chunk retains source and embedding-configuration fingerprints, the requested Ollama model,
+the resolved local model digest, dimension, and timestamp. A changed model digest or template makes
+the index stale and requires re-indexing. Requests use `truncate=false`; oversized input fails.
+
+Useful endpoints:
+
+- `POST /api/documents/{id}/embeddings` — generate, retry, or re-index
+- `GET /api/documents/{id}/embeddings/status` — progress and current/stale state
+- `POST /api/search` — ranked cosine-similarity evidence retrieval
+
+```bash
+curl --request POST http://localhost:8000/api/documents/<id>/embeddings
+curl http://localhost:8000/api/documents/<id>/embeddings/status
+curl --request POST http://localhost:8000/api/search \
+  --header 'Content-Type: application/json' \
+  --data '{"query":"interoperability findings","top_k":10}'
+```
+
+Search returns evidence chunks with document, section, page, and Docling-reference metadata. It does
+not generate an answer or call a generative model.
+
 ## Health checks
 
 - `GET /api/health` is process liveness and never queries a dependency.
@@ -120,6 +162,7 @@ docker compose run --rm backend uv run mypy src
 docker compose run --rm backend uv run pytest tests/unit
 docker compose run --rm -e RUN_INTEGRATION_TESTS=1 backend uv run pytest tests/integration
 docker compose run --rm -e RUN_DOCLING_TESTS=1 worker uv run pytest tests/docling
+docker compose run --rm -e RUN_OLLAMA_TESTS=1 backend uv run pytest -m ollama tests/ollama
 
 docker compose run --rm frontend npm run lint
 docker compose run --rm frontend npm run typecheck
@@ -159,7 +202,8 @@ data, use `docker compose down --volumes` only after confirming that the data is
 - If a host port is occupied, change the matching value in `.env`.
 - If source reload events are unreliable, restart the affected service; polling can be introduced
   later if the host filesystem requires it.
-- Container-to-host Ollama uses `OLLAMA_BASE_URL=http://host.docker.internal:11434`. Ollama may need
-  to listen on a host interface accessible to Docker in a future milestone.
+- Container-to-host Ollama uses `OLLAMA_BASE_URL=http://host.docker.internal:11434`. If requests
+  fail, confirm Ollama is listening on an interface accessible to Docker and that
+  `embeddinggemma` appears in `/api/tags`.
 - Inspect service state with `docker compose ps` and startup failures with
   `docker compose logs --no-color <service>`.

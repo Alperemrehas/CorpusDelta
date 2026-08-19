@@ -3,6 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -30,6 +31,13 @@ class DocumentStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class EmbeddingStatus(StrEnum):
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    READY = "READY"
+    FAILED = "FAILED"
+
+
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
@@ -39,10 +47,15 @@ class Document(Base):
         ),
         CheckConstraint("file_size_bytes > 0", name="ck_documents_file_size_positive"),
         CheckConstraint("year BETWEEN 1000 AND 9999", name="ck_documents_year_four_digits"),
+        CheckConstraint(
+            "embedding_status IN ('PENDING', 'PROCESSING', 'READY', 'FAILED')",
+            name="ck_documents_embedding_status",
+        ),
         Index("ix_documents_status", "status"),
         Index("ix_documents_family_year", "family_key", "year"),
         Index("ix_documents_created_at", "created_at"),
         Index("ix_documents_sha256", "sha256"),
+        Index("ix_documents_embedding_status", "embedding_status"),
         Index(
             "uq_documents_active_content",
             "sha256",
@@ -69,6 +82,16 @@ class Document(Base):
     celery_task_id: Mapped[str | None] = mapped_column(String(255))
     processing_attempt_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     error_message: Mapped[str | None] = mapped_column(Text)
+    embedding_status: Mapped[str] = mapped_column(String(16), default=EmbeddingStatus.PENDING.value)
+    embedding_model: Mapped[str | None] = mapped_column(String(255))
+    embedding_model_digest: Mapped[str | None] = mapped_column(String(64))
+    embedding_dimension: Mapped[int | None] = mapped_column(SmallInteger)
+    embedding_config_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    embedding_task_id: Mapped[str | None] = mapped_column(String(255))
+    embedding_attempt_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    embedding_error_message: Mapped[str | None] = mapped_column(Text)
+    embedding_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    embedding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processing_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -154,3 +177,27 @@ class DocumentChunk(Base):
 
     document: Mapped[Document] = relationship(back_populates="chunks")
     section: Mapped[DocumentSection | None] = relationship()
+    embedding: Mapped["ChunkEmbedding | None"] = relationship(
+        back_populates="chunk", cascade="all, delete-orphan", uselist=False
+    )
+
+
+class ChunkEmbedding(Base):
+    __tablename__ = "chunk_embeddings"
+    __table_args__ = (
+        CheckConstraint("dimension = 768", name="ck_chunk_embeddings_dimension"),
+        Index("ix_chunk_embeddings_model_digest", "model", "model_digest"),
+    )
+
+    chunk_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("document_chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(768))
+    model: Mapped[str] = mapped_column(String(255))
+    model_digest: Mapped[str] = mapped_column(String(64))
+    dimension: Mapped[int] = mapped_column(SmallInteger)
+    source_fingerprint: Mapped[str] = mapped_column(String(64))
+    embedding_config_fingerprint: Mapped[str] = mapped_column(String(64))
+    embedded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+    chunk: Mapped[DocumentChunk] = relationship(back_populates="embedding")

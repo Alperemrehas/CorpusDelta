@@ -1,4 +1,5 @@
 export type DocumentStatus = 'UPLOADED' | 'PROCESSING' | 'READY' | 'FAILED'
+export type EmbeddingStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED'
 
 export interface DocumentSummary {
   id: string
@@ -6,6 +7,7 @@ export interface DocumentSummary {
   family_key: string
   year: number
   status: DocumentStatus
+  embedding_status: EmbeddingStatus
   file_size_bytes: number
   page_count: number | null
   created_at: string

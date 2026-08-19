@@ -40,6 +40,9 @@ export function DocumentList({
             <span className={`rounded-full px-3 py-1 font-mono text-xs ${statusStyles[document.status]}`}>
               {document.status}
             </span>
+            {document.status === 'READY' && (
+              <span className="ml-2 text-xs text-slate-400">Index: {document.embedding_status}</span>
+            )}
           </button>
         ))}
       </div>

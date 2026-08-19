@@ -16,7 +16,7 @@ RUN uv sync --frozen --no-dev
 
 FROM base AS development
 RUN uv sync --frozen
-CMD ["uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uv", "run", "uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 FROM base AS worker
 RUN apt-get update \
@@ -29,7 +29,7 @@ RUN uv sync --frozen --extra ingestion --no-dev
 
 FROM worker AS worker-development
 RUN uv sync --frozen --extra ingestion
-CMD ["celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
+CMD ["uv", "run", "--extra", "ingestion", "celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
 
 FROM base AS production
 CMD ["uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000"]

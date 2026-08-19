@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 DocumentStatusValue = Literal["UPLOADED", "PROCESSING", "READY", "FAILED"]
+EmbeddingStatusValue = Literal["PENDING", "PROCESSING", "READY", "FAILED"]
 
 
 class DocumentSummary(BaseModel):
@@ -15,6 +16,7 @@ class DocumentSummary(BaseModel):
     family_key: str
     year: int
     status: DocumentStatusValue
+    embedding_status: EmbeddingStatusValue
     file_size_bytes: int
     page_count: int | None
     created_at: datetime

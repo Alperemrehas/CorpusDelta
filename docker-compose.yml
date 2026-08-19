@@ -38,6 +38,18 @@ services:
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-embeddinggemma}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-768}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-16}
+      EMBEDDING_CONNECT_TIMEOUT_SECONDS: ${EMBEDDING_CONNECT_TIMEOUT_SECONDS:-5}
+      EMBEDDING_READ_TIMEOUT_SECONDS: ${EMBEDDING_READ_TIMEOUT_SECONDS:-120}
+      EMBEDDING_HTTP_MAX_RETRIES: ${EMBEDDING_HTTP_MAX_RETRIES:-2}
+      EMBEDDING_HTTP_RETRY_BACKOFF_SECONDS: ${EMBEDDING_HTTP_RETRY_BACKOFF_SECONDS:-1}
+      CELERY_EMBEDDING_MAX_RETRIES: ${CELERY_EMBEDDING_MAX_RETRIES:-3}
+      CELERY_EMBEDDING_RETRY_BACKOFF_SECONDS: ${CELERY_EMBEDDING_RETRY_BACKOFF_SECONDS:-30}
+      EMBEDDING_DOCUMENT_TEMPLATE: "${EMBEDDING_DOCUMENT_TEMPLATE:-title: {title} | text: {text}}"
+      EMBEDDING_QUERY_TEMPLATE: "${EMBEDDING_QUERY_TEMPLATE:-task: search result | query: {query}}"
+      EMBEDDING_INPUT_FORMAT_VERSION: ${EMBEDDING_INPUT_FORMAT_VERSION:-1}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DOCUMENT_STORAGE_ROOT: ${DOCUMENT_STORAGE_ROOT:-/data/documents}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-2147483648}
@@ -75,7 +87,18 @@ services:
     build:
       context: ./backend
       target: worker-development
-    command: ["celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
+    command:
+      [
+        "uv",
+        "run",
+        "--extra",
+        "ingestion",
+        "celery",
+        "-A",
+        "corpusdelta.worker.celery_app:celery_app",
+        "worker",
+        "--loglevel=INFO",
+      ]
     environment: *backend_environment
     extra_hosts:
       - "host.docker.internal:host-gateway"

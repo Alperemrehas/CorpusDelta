@@ -20,5 +20,8 @@ celery_app.conf.update(
     timezone="UTC",
     worker_send_task_events=True,
     task_send_sent_event=True,
-    imports=("corpusdelta.worker.tasks.ingest_document",),
+    imports=(
+        "corpusdelta.worker.tasks.ingest_document",
+        "corpusdelta.worker.tasks.embed_document",
+    ),
 )
