@@ -23,5 +23,6 @@ celery_app.conf.update(
     imports=(
         "corpusdelta.worker.tasks.ingest_document",
         "corpusdelta.worker.tasks.embed_document",
+        "corpusdelta.worker.tasks.compare_temporal",
     ),
 )

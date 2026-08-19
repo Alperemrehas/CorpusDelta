@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     hf_home: str = Field(min_length=1)
     celery_ingestion_max_retries: int = Field(ge=0)
     celery_ingestion_retry_backoff_seconds: int = Field(gt=0)
+    comparison_algorithm_version: int = Field(gt=0)
+    section_fuzzy_similarity_threshold: float = Field(ge=0, le=1)
+    section_semantic_similarity_threshold: float = Field(ge=0, le=1)
+    section_alignment_ambiguity_margin: float = Field(ge=0, le=1)
+    section_position_change_threshold: float = Field(ge=0, le=1)
+    table_header_similarity_threshold: float = Field(ge=0, le=1)
+    comparison_semantic_top_k: int = Field(gt=0, le=100)
+    celery_comparison_max_retries: int = Field(ge=0)
+    celery_comparison_retry_backoff_seconds: int = Field(gt=0)
 
     @model_validator(mode="after")
     def validate_embedding_configuration(self) -> "Settings":

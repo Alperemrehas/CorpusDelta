@@ -136,6 +136,21 @@ COMPARISON
 
 Comparison requests must run asynchronously using the worker.
 
+For same-family documents, canonicalize direction from the older year to the newer year and use a
+snapshot-aware temporal comparison identity. Prefer deterministic section-path, normalized-heading,
+table, and numeric comparison, with bounded current-vector fallback only for unresolved alignment.
+Persist generic comparison items and compact immutable human-readable evidence snapshots. A parent
+section is modified when an analytically relevant child table or numeric value changes. Milestone 4
+does not use gpt-oss; qualitative interpretation is deferred to Milestone 4B.
+
+Temporal processing is an independent recoverable lifecycle:
+
+same-family READY documents
+→ deterministic structural alignment
+→ deterministic table/numeric comparison
+→ optional constrained current-vector fallback
+→ persisted evidence-backed temporal comparison.
+
 Store intermediate comparison items, not only the final report.
 
 Generate the final report through hierarchical synthesis rather than
