@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass
 
 from corpusdelta.core.config import Settings
-from corpusdelta.schemas.interpretation import AnalysisPacket
+from corpusdelta.schemas.interpretation import AnalysisPacket, Level2SynthesisInput
 from corpusdelta.services.analysis_llm import AnalysisMessage
 
 
@@ -117,3 +117,103 @@ class Level1PromptRenderer:
             raise InterpretationPromptError(
                 "Level 1 interpretation requires canonical older-to-newer temporal direction"
             )
+
+
+@dataclass(frozen=True)
+class Level2PromptBundle:
+    messages: tuple[AnalysisMessage, ...]
+    prompt_version: int
+    schema_version: int
+
+
+class Level2PromptRenderer:
+    """Render the comparison-level prompt from validated Level 1 summaries only."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    def render(self, synthesis_input: Level2SynthesisInput) -> Level2PromptBundle:
+        if synthesis_input.schema_version != self.settings.analysis_schema_version:
+            raise InterpretationPromptError(
+                "Level 2 synthesis input schema version does not match configuration"
+            )
+        Level1PromptRenderer._validate_years(
+            synthesis_input.source_year,
+            synthesis_input.target_year,
+        )
+        payload = {
+            "contract": {
+                "prompt_version": self.settings.analysis_prompt_version,
+                "schema_version": self.settings.analysis_schema_version,
+                "source_year": synthesis_input.source_year,
+                "target_year": synthesis_input.target_year,
+                "instructions": {
+                    "validated_level1_outputs_are_authoritative": True,
+                    "external_knowledge_allowed": False,
+                    "raw_report_evidence_available": False,
+                    "new_citations_allowed": False,
+                    "recalculate_numeric_values": False,
+                    "coverage_must_be_copied_exactly": True,
+                },
+            },
+            "synthesis_input": synthesis_input.model_dump(mode="json"),
+        }
+        user_content = json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return Level2PromptBundle(
+            messages=(
+                AnalysisMessage(role="system", content=self._system_contract()),
+                AnalysisMessage(role="user", content=user_content),
+            ),
+            prompt_version=self.settings.analysis_prompt_version,
+            schema_version=self.settings.analysis_schema_version,
+        )
+
+    def repair_message(self, issues: tuple[str, ...]) -> AnalysisMessage:
+        if not issues:
+            raise InterpretationPromptError("Repair requires at least one validation issue")
+        concise = [issue[:500] for issue in issues[:20]]
+        payload = {
+            "repair": {
+                "instruction": (
+                    "Return a corrected comparison synthesis for the exact same validated "
+                    "Level 1 inputs and schema. Use no new facts, citations, or numeric values. "
+                    "Correct only the listed validation problems."
+                ),
+                "validation_errors": concise,
+            }
+        }
+        return AnalysisMessage(
+            role="user",
+            content=json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+
+    def _system_contract(self) -> str:
+        return (
+            "You are the comparison-level synthesis layer for CorpusDelta. "
+            "Synthesize only the supplied validated Level 1 packet interpretations and the "
+            "deterministic comparison summary. Do not use raw report text, external knowledge, "
+            "or facts that are absent from the supplied input. "
+            "Do not recalculate, correct, or replace deterministic values, classifications, "
+            "years, units, or deltas. "
+            "Every substantive claim and contradiction must cite only comparison_item_ids, "
+            "evidence_ids, and numeric_fact_ids that already appear in the supplied validated "
+            "Level 1 outputs. Never invent or broaden citations. "
+            "Major themes must be short category labels; factual assertions belong in claims "
+            "with inherited citations. "
+            "If packet coverage is incomplete, state the limitation rather than generalizing "
+            "beyond the included packets. Copy the supplied coverage object exactly. "
+            "Contradictions remain apparent tensions or apparent contradictions, not established "
+            "ground truth. Keep the synthesis concise and analytical. "
+            "Return only the JSON object required by the supplied JSON Schema. "
+            f"Set schema_version={self.settings.analysis_schema_version}."
+        )

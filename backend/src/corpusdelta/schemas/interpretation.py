@@ -1,7 +1,7 @@
 import uuid
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PacketEvidence(BaseModel):
@@ -150,4 +150,78 @@ class Level1PacketInterpretation(BaseModel):
     claims: list[InterpretationClaim] = Field(default_factory=list)
     contradictions: list[InterpretationContradiction] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class Level2SynthesisCoverage(BaseModel):
+    """Authoritative coverage of the validated Level 1 inputs used by Level 2."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packets_available: int = Field(ge=1)
+    packets_included: int = Field(ge=1)
+    packets_omitted: int = Field(ge=0)
+    included_packet_keys: list[str] = Field(min_length=1)
+    omitted_packet_keys: list[str] = Field(default_factory=list)
+    upstream_omitted_packet_count: int = Field(ge=0)
+    upstream_omitted_item_count: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_counts(self) -> Self:
+        if self.packets_included != len(self.included_packet_keys):
+            raise ValueError("packets_included must match included_packet_keys")
+        if self.packets_omitted != len(self.omitted_packet_keys):
+            raise ValueError("packets_omitted must match omitted_packet_keys")
+        if self.packets_available != self.packets_included + self.packets_omitted:
+            raise ValueError("packets_available must equal included plus omitted packets")
+        all_keys = [*self.included_packet_keys, *self.omitted_packet_keys]
+        if len(all_keys) != len(set(all_keys)):
+            raise ValueError("synthesis coverage packet keys must be unique")
+        return self
+
+
+class Level2PacketSummary(BaseModel):
+    """Validated Level 1 output exposed to the comparison-level synthesizer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packet_key: str = Field(min_length=1, max_length=512)
+    sequence: int = Field(ge=1)
+    priority: int = Field(ge=0)
+    headline: str = Field(min_length=1, max_length=300)
+    assessment: Literal["IMPROVEMENT", "REGRESSION", "MIXED", "NEUTRAL", "UNCERTAIN"]
+    materiality: Literal["LOW", "MEDIUM", "HIGH", "UNKNOWN"]
+    claims: list[InterpretationClaim] = Field(default_factory=list)
+    contradictions: list[InterpretationContradiction] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class Level2SynthesisInput(BaseModel):
+    """Bounded comparison-level input built only from validated Level 1 outputs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: int = Field(ge=1)
+    source_year: int = Field(ge=1)
+    target_year: int = Field(ge=1)
+    deterministic_summary: dict[str, Any]
+    packet_build_coverage: PacketBuildCoverage
+    packets: list[Level2PacketSummary] = Field(min_length=1)
+    coverage: Level2SynthesisCoverage
+
+
+class Level2ComparisonSynthesis(BaseModel):
+    """Strict structured-output contract for one temporal comparison synthesis."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: int = Field(ge=1)
+    headline: str = Field(min_length=1, max_length=300)
+    overall_assessment: Literal["IMPROVEMENT", "REGRESSION", "MIXED", "NEUTRAL", "UNCERTAIN"]
+    major_themes: list[str] = Field(default_factory=list)
+    claims: list[InterpretationClaim] = Field(default_factory=list)
+    contradictions: list[InterpretationContradiction] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    coverage: Level2SynthesisCoverage
     limitations: list[str] = Field(default_factory=list)

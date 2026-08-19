@@ -1,6 +1,6 @@
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -8,7 +8,11 @@ from enum import StrEnum
 from corpusdelta.core.config import Settings
 from corpusdelta.schemas.interpretation import (
     AnalysisPacket,
+    InterpretationClaim,
+    InterpretationContradiction,
     Level1PacketInterpretation,
+    Level2ComparisonSynthesis,
+    Level2SynthesisInput,
     NumericFact,
     PacketEvidence,
 )
@@ -54,7 +58,7 @@ _NUMBER_RE = re.compile(
 
 
 class InterpretationOutputValidator:
-    """Validate Level 1 LLM output strictly against one immutable analysis packet."""
+    """Validate Level 1 and Level 2 outputs against deterministic evidence boundaries."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -121,6 +125,89 @@ class InterpretationOutputValidator:
             raise InterpretationValidationError(issues)
         return output
 
+    def validate_level2(
+        self,
+        synthesis_input: Level2SynthesisInput,
+        output: Level2ComparisonSynthesis,
+        *,
+        evidence_by_id: Mapping[uuid.UUID, PacketEvidence],
+        numeric_facts_by_id: Mapping[str, NumericFact],
+    ) -> Level2ComparisonSynthesis:
+        issues: list[str] = []
+        if output.schema_version != self.settings.analysis_schema_version:
+            issues.append("schema_version does not match the configured analysis schema version")
+        if output.coverage != synthesis_input.coverage:
+            issues.append("Level 2 coverage does not match the authoritative synthesis input")
+
+        level1_observations: list[InterpretationClaim | InterpretationContradiction] = []
+        for packet in synthesis_input.packets:
+            level1_observations.extend(packet.claims)
+            level1_observations.extend(packet.contradictions)
+        allowed_item_ids = {
+            item_id
+            for observation in level1_observations
+            for item_id in observation.comparison_item_ids
+        }
+        allowed_evidence_ids = {
+            evidence_id
+            for observation in level1_observations
+            for evidence_id in observation.evidence_ids
+        }
+        allowed_numeric_ids = {
+            numeric_id
+            for observation in level1_observations
+            for numeric_id in observation.numeric_fact_ids
+        }
+
+        if set(evidence_by_id) != allowed_evidence_ids:
+            issues.append("Level 2 evidence provenance does not match validated Level 1 citations")
+        if set(numeric_facts_by_id) != allowed_numeric_ids:
+            issues.append("Level 2 numeric provenance does not match validated Level 1 citations")
+
+        for index, claim in enumerate(output.claims):
+            issues.extend(
+                self._validate_observation(
+                    label=f"level2.claim[{index}]",
+                    statement=claim.statement,
+                    comparison_item_ids=claim.comparison_item_ids,
+                    evidence_ids=claim.evidence_ids,
+                    numeric_fact_ids=claim.numeric_fact_ids,
+                    allowed_item_ids=allowed_item_ids,
+                    allowed_evidence_ids=allowed_evidence_ids,
+                    allowed_numeric_ids=allowed_numeric_ids,
+                    evidence_by_id=evidence_by_id,
+                    numeric_by_id=numeric_facts_by_id,
+                    allowed_years=(
+                        synthesis_input.source_year,
+                        synthesis_input.target_year,
+                    ),
+                )
+            )
+
+        for index, contradiction in enumerate(output.contradictions):
+            issues.extend(
+                self._validate_observation(
+                    label=f"level2.contradiction[{index}]",
+                    statement=contradiction.statement,
+                    comparison_item_ids=contradiction.comparison_item_ids,
+                    evidence_ids=contradiction.evidence_ids,
+                    numeric_fact_ids=contradiction.numeric_fact_ids,
+                    allowed_item_ids=allowed_item_ids,
+                    allowed_evidence_ids=allowed_evidence_ids,
+                    allowed_numeric_ids=allowed_numeric_ids,
+                    evidence_by_id=evidence_by_id,
+                    numeric_by_id=numeric_facts_by_id,
+                    allowed_years=(
+                        synthesis_input.source_year,
+                        synthesis_input.target_year,
+                    ),
+                )
+            )
+
+        if issues:
+            raise InterpretationValidationError(issues)
+        return output
+
     def _validate_observation(
         self,
         *,
@@ -132,8 +219,8 @@ class InterpretationOutputValidator:
         allowed_item_ids: set[uuid.UUID],
         allowed_evidence_ids: set[uuid.UUID],
         allowed_numeric_ids: set[str],
-        evidence_by_id: dict[uuid.UUID, PacketEvidence],
-        numeric_by_id: dict[str, NumericFact],
+        evidence_by_id: Mapping[uuid.UUID, PacketEvidence],
+        numeric_by_id: Mapping[str, NumericFact],
         allowed_years: Sequence[int],
     ) -> list[str]:
         issues: list[str] = []
