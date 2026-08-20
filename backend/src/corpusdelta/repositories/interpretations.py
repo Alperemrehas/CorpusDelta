@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from corpusdelta.models.comparison import ComparisonItem
+from corpusdelta.models.comparison import ComparisonEvidence, ComparisonItem
 from corpusdelta.models.interpretation import ComparisonInterpretation, InterpretationPacket
 
 
@@ -45,6 +45,28 @@ class InterpretationRepository:
             statement = statement.with_for_update()
         return self.session.scalar(statement)
 
+    def latest_candidate_for_comparison(
+        self,
+        comparison_id: uuid.UUID,
+        *,
+        current_id: uuid.UUID | None = None,
+        for_update: bool = False,
+    ) -> ComparisonInterpretation | None:
+        statement = select(ComparisonInterpretation).where(
+            ComparisonInterpretation.comparison_id == comparison_id,
+            ComparisonInterpretation.is_current.is_(False),
+        )
+        if current_id is not None:
+            statement = statement.where(
+                ComparisonInterpretation.supersedes_interpretation_id == current_id
+            )
+        statement = statement.order_by(
+            ComparisonInterpretation.created_at.desc(), ComparisonInterpretation.id.desc()
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return self.session.scalar(statement.limit(1))
+
     def packets(self, interpretation_id: uuid.UUID) -> list[InterpretationPacket]:
         return list(
             self.session.scalars(
@@ -61,6 +83,26 @@ class InterpretationRepository:
                 .where(ComparisonItem.comparison_id == comparison_id)
                 .options(selectinload(ComparisonItem.evidence))
                 .order_by(ComparisonItem.ordinal, ComparisonItem.id)
+            )
+        )
+
+    def evidence_for_comparison(
+        self, comparison_id: uuid.UUID, evidence_ids: Sequence[uuid.UUID]
+    ) -> list[ComparisonEvidence]:
+        if not evidence_ids:
+            return []
+        return list(
+            self.session.scalars(
+                select(ComparisonEvidence)
+                .join(
+                    ComparisonItem,
+                    ComparisonItem.id == ComparisonEvidence.comparison_item_id,
+                )
+                .where(
+                    ComparisonItem.comparison_id == comparison_id,
+                    ComparisonEvidence.id.in_(evidence_ids),
+                )
+                .order_by(ComparisonEvidence.id)
             )
         )
 

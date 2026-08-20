@@ -95,7 +95,7 @@ def request_interpretation(
     *,
     force: bool = False,
 ) -> InterpretationRequestResult:
-    """Create/reuse a candidate, commit it, then safely dispatch the dedicated analysis task."""
+    """Create/reuse a candidate, commit it, then safely dispatch the analysis task."""
 
     with session_factory.begin() as session:
         interpretation, created, reused_current = ensure_interpretation_candidate(
@@ -118,6 +118,100 @@ def request_interpretation(
             reused_current=reused_current,
         )
 
+    return _publish_interpretation(
+        interpretation_id,
+        session_factory,
+        settings,
+        created=created,
+    )
+
+
+def retry_interpretation(
+    comparison_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+) -> InterpretationRequestResult:
+    """Explicitly resume a recoverable PENDING/FAILED candidate and republish its task."""
+
+    with session_factory.begin() as session:
+        comparison = ComparisonRepository(session).get(comparison_id, for_update=True)
+        if comparison is None:
+            raise InterpretationRequestError("Comparison not found")
+        if comparison.status != ComparisonStatus.READY.value:
+            raise InterpretationRequestError("AI interpretation requires a READY comparison")
+
+        repository = InterpretationRepository(session)
+        current = repository.current_for_comparison(comparison_id, for_update=True)
+        active = repository.active_candidate_for_comparison(comparison_id, for_update=True)
+        if active is not None and active.status == InterpretationStatus.PROCESSING.value:
+            raise InterpretationRequestError("AI interpretation is already processing")
+
+        candidate = active
+        if candidate is None:
+            candidate = repository.latest_candidate_for_comparison(
+                comparison_id,
+                current_id=current.id if current is not None else None,
+                for_update=True,
+            )
+
+        deterministic_fingerprint = deterministic_interpretation_input_fingerprint(comparison)
+        request_fingerprint = requested_interpretation_fingerprint(settings)
+        recoverable = (
+            candidate is not None
+            and candidate.status
+            in {
+                InterpretationStatus.PENDING.value,
+                InterpretationStatus.FAILED.value,
+            }
+            and candidate.deterministic_input_fingerprint == deterministic_fingerprint
+            and candidate.configuration.get("request_fingerprint") == request_fingerprint
+        )
+
+        if candidate is not None and not recoverable:
+            session.delete(candidate)
+            session.flush()
+            candidate = None
+
+        if not recoverable:
+            interpretation, created, reused_current = ensure_interpretation_candidate(
+                session, comparison_id, settings
+            )
+            if reused_current:
+                return InterpretationRequestResult(
+                    interpretation_id=interpretation.id,
+                    status=interpretation.status,
+                    created=False,
+                    enqueued=False,
+                    reused_current=True,
+                )
+            candidate = interpretation
+        else:
+            created = False
+
+        assert candidate is not None
+        candidate.status = InterpretationStatus.PENDING.value
+        candidate.processing_phase = None
+        candidate.celery_task_id = None
+        candidate.processing_attempt_id = None
+        candidate.error_message = None
+        candidate.completed_at = None
+        interpretation_id = candidate.id
+
+    return _publish_interpretation(
+        interpretation_id,
+        session_factory,
+        settings,
+        created=created,
+    )
+
+
+def _publish_interpretation(
+    interpretation_id: uuid.UUID,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    *,
+    created: bool,
+) -> InterpretationRequestResult:
     try:
         from corpusdelta.worker.celery_app import celery_app
 
@@ -141,6 +235,7 @@ def request_interpretation(
             reused_current=False,
         )
 
+    status = InterpretationStatus.PENDING.value
     with session_factory.begin() as session:
         candidate = InterpretationRepository(session).get(interpretation_id, for_update=True)
         if candidate is not None:

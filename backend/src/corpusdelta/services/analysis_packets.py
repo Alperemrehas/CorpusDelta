@@ -120,8 +120,7 @@ class AnalysisPacketBuilder:
         drafts = drafts[: self.settings.analysis_max_packets]
 
         packets = [
-            self._finalize(draft, sequence=index)
-            for index, draft in enumerate(drafts, start=1)
+            self._finalize(draft, sequence=index) for index, draft in enumerate(drafts, start=1)
         ]
         selected_ids = {
             item_id for packet in packets for item_id in packet.included_comparison_item_ids
