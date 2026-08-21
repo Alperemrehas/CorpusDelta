@@ -7,6 +7,7 @@ import { DocumentUpload } from './components/DocumentUpload'
 import { SystemStatus } from './components/SystemStatus'
 import { SemanticSearch } from './components/SemanticSearch'
 import { TemporalComparison } from './components/TemporalComparison'
+import { FamilyEvolution } from './components/FamilyEvolution'
 
 export default function App() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
@@ -84,6 +85,7 @@ export default function App() {
       <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-300">
         A traceable foundation for comparing large reports across editions and families.
       </p>
+      <FamilyEvolution documents={documents} />
       <div className="mt-12 grid gap-6 lg:grid-cols-2">
         <DocumentUpload onUploaded={() => void refresh()} />
         <SystemStatus />

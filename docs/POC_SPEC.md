@@ -216,7 +216,9 @@ MILESTONE ROADMAP
   - M5.1 — Family Timeline + Adjacent Comparison Plan: COMPLETE
   - M5.2 — Deterministic Temporal Lineage + Evolution Findings: COMPLETE
   - M5.3 — API + 3-Edition Acceptance: COMPLETE
-- M6 — Cumulative Event/Corpus Evolution and Final POC UI: NEXT
+- M6 — Cumulative Event/Corpus Evolution and Final POC UI: COMPLETE FOR POC
+  - M6.1 — Deterministic Family Evolution Integration: COMPLETE
+  - M6.2 — Final POC UI + Runtime Acceptance: COMPLETE
 
 M5 DETERMINISTIC TEMPORAL LINEAGE
 
@@ -239,6 +241,18 @@ not persisted for the POC: they are inexpensive, reproducible derivations from c
 authority. The endpoint never creates or enqueues comparisons and does not invoke an LLM. A generic
 three-edition integration scenario and running-application HTTP smoke test establish the POC happy
 path.
+
+M6 FINAL POC EXPERIENCE
+
+The final browser experience consumes the M5 family endpoint directly and derives presentation-only
+summary counts without creating new authority. It displays edition and comparison readiness,
+structural evolution events, exact numeric temporal series, explicit lineage boundaries, and the
+M4 provenance behind every selectable finding. Numeric charts never interpolate missing values.
+
+Stored validated pairwise interpretation is optional and read-only in the family view. Missing,
+failed, stale, or unavailable AI does not block deterministic analysis. Runtime acceptance exercised
+the real FastAPI and Vite applications with the generic three-edition `m5_poc_demo` family,
+including evidence drawer resolution and stable browser refresh behavior.
 
 M4B POC ACCEPTANCE
 

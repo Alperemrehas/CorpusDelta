@@ -1,8 +1,9 @@
 # CorpusDelta
 
 CorpusDelta is a local-first proof of concept for comparing very large PDF reports with
-source-traceable results. Milestone 3 adds local EmbeddingGemma indexing and exact semantic
-retrieval over the evidence chunks produced by Docling.
+source-traceable results. It provides deterministic pairwise comparison, multi-edition family
+evolution, exact numeric trends, evidence drill-down, semantic retrieval, and optional validated
+pairwise AI interpretation.
 
 Ollama runs natively on the host and is reached through `OLLAMA_BASE_URL`.
 
@@ -155,6 +156,29 @@ curl 'http://localhost:8000/api/comparisons/<comparison-id>/items?limit=500'
 Repeated requests reuse an identical active or READY snapshot. If document content or semantic-index
 currentness changes, a new comparison identity is created. Failed comparisons can be retried with
 `POST /api/comparisons/{id}/process`.
+
+## Family evolution POC demo
+
+Start the services and open <http://localhost:5173>. The Family evolution screen derives available
+families from READY documents and selects `m5_poc_demo` first when the generic local POC dataset is
+present.
+
+1. Select `m5_poc_demo`.
+2. Inspect the 2024 → 2025 → 2026 timeline and adjacent comparison states.
+3. Review structural lineage events and the exact numeric trend chart/table.
+4. Select an event or numeric `Evidence` action to open its M4 provenance drawer.
+5. Optionally inspect stored validated pairwise AI results; unavailable AI never blocks the
+   deterministic view.
+
+The same deterministic payload is available directly:
+
+```bash
+curl --fail http://localhost:8000/api/temporal/families/m5_poc_demo
+```
+
+The demo dataset is generic local POC data and is not seeded automatically. If the local Docker
+volume is recreated, rerun the M5 three-edition acceptance setup used for the development demo or
+load any three READY same-family editions with adjacent READY comparisons.
 
 ## Health checks
 
