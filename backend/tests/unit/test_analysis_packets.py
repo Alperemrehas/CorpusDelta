@@ -403,6 +403,46 @@ def test_packet_fingerprint_is_stable_and_changes_with_authoritative_input() -> 
     assert changed.packet_input_fingerprint != first.packet_input_fingerprint
 
 
+def test_numeric_fact_exposes_exact_and_canonical_presentations() -> None:
+    items = build_family(1)
+    numeric = next(item for item in items if item.item_type == "NUMERIC")
+    numeric.result = {
+        **numeric.result,
+        "relative_percentage_change": "75.10170870626525630593978845",
+        "percentage_point_delta": "-2.345",
+    }
+
+    first = (
+        AnalysisPacketBuilder(settings(analysis_packet_format_version=2)).build(items).packets[0]
+    )
+    second = (
+        AnalysisPacketBuilder(settings(analysis_packet_format_version=2)).build(items).packets[0]
+    )
+    fact = first.numeric_facts[0]
+
+    assert fact.relative_percentage_change == "75.10170870626525630593978845"
+    assert fact.relative_percentage_change_display == "75.10%"
+    assert fact.percentage_point_delta == "-2.345"
+    assert fact.percentage_point_delta_display == "-2.35 percentage points"
+    assert fact.numeric_presentation_policy_version == 1
+    assert (
+        first.model_dump(mode="json")["numeric_facts"][0]["relative_percentage_change_display"]
+        == "75.10%"
+    )
+    assert first.packet_input_fingerprint == second.packet_input_fingerprint
+
+
+def test_packet_format_version_changes_packet_fingerprint() -> None:
+    items = build_family(1)
+    version_one = AnalysisPacketBuilder(settings(analysis_packet_format_version=1)).build(items)
+    version_two = AnalysisPacketBuilder(settings(analysis_packet_format_version=2)).build(items)
+
+    assert (
+        version_one.packets[0].packet_input_fingerprint
+        != version_two.packets[0].packet_input_fingerprint
+    )
+
+
 def test_indivisible_oversized_evidence_fails_instead_of_silent_truncation() -> None:
     section = section_item("oversized", 1)
     section.evidence[0].snapshot = {"text_excerpt": "x" * 4000}

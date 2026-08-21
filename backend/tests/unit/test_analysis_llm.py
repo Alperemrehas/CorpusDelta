@@ -42,7 +42,11 @@ def test_structured_chat_uses_schema_thinking_limits_and_metrics() -> None:
         assert payload["model"] == "gpt-oss:20b"
         assert payload["stream"] is False
         assert payload["think"] == "medium"
-        assert payload["options"] == {"temperature": 0.0, "num_predict": 321}
+        assert payload["options"] == {
+            "temperature": 0.0,
+            "num_predict": 321,
+            "num_ctx": 32768,
+        }
         assert payload["messages"] == [
             {"role": "system", "content": "Use only supplied evidence."},
             {"role": "user", "content": "Return the smoke result."},
@@ -177,3 +181,40 @@ def test_gpt_oss_rejects_disabled_thinking() -> None:
             max_output_tokens=100,
         )
     client.close()
+
+
+def test_structured_chat_accepts_explicit_output_schema() -> None:
+    explicit_schema = {
+        "type": "object",
+        "properties": {"status": {"const": "ready"}},
+        "required": ["status"],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["format"] == explicit_schema
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-oss:20b",
+                "message": {
+                    "role": "assistant",
+                    "content": '{"schema_version":1,"status":"ready"}',
+                },
+                "done": True,
+                "done_reason": "stop",
+            },
+        )
+
+    model = ResolvedModel("gpt-oss:20b", "gpt-oss:20b", "a" * 64)
+    client = OllamaAnalysisClient(get_settings(), httpx.MockTransport(handler))
+    result = client.chat_structured(
+        [AnalysisMessage(role="user", content="Return JSON")],
+        model=model,
+        output_type=SmokeOutput,
+        max_output_tokens=100,
+        output_schema=explicit_schema,
+    )
+    client.close()
+
+    assert result.output.status == "ready"

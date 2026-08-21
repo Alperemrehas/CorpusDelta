@@ -34,6 +34,7 @@ def requested_interpretation_configuration(settings: Settings) -> dict[str, Any]
         "requested_model": settings.ollama_analysis_model,
         "temperature": settings.analysis_temperature,
         "thinking_level": settings.analysis_think_level,
+        "context_window": settings.analysis_context_window,
         "prompt_contract_version": settings.analysis_prompt_version,
         "output_schema_version": settings.analysis_schema_version,
         "packet_format_version": settings.analysis_packet_format_version,

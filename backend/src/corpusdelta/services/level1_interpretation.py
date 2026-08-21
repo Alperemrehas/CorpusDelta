@@ -4,11 +4,12 @@ from corpusdelta.core.config import Settings
 from corpusdelta.schemas.interpretation import AnalysisPacket, Level1PacketInterpretation
 from corpusdelta.services.analysis_llm import (
     AnalysisGenerationMetrics,
-    AnalysisMessage,
     AnalysisOutputTruncatedError,
     AnalysisStructuredOutputError,
     OllamaAnalysisClient,
 )
+from corpusdelta.services.interpretation_normalization import normalize_level1_traceability
+from corpusdelta.services.interpretation_output_schema import level1_output_schema
 from corpusdelta.services.interpretation_prompts import Level1PromptRenderer
 from corpusdelta.services.interpretation_validation import (
     InterpretationOutputValidator,
@@ -76,7 +77,11 @@ class Level1PacketInterpreter:
                     messages,
                     model=model,
                     output_type=Level1PacketInterpretation,
-                    max_output_tokens=self.settings.analysis_packet_max_output_tokens,
+                    max_output_tokens=(
+                        self.settings.analysis_packet_max_output_tokens * (4 if attempt else 1)
+                    ),
+                    output_schema=level1_output_schema(self.settings, packet),
+                    think_level="low" if attempt else None,
                 )
             except AnalysisOutputTruncatedError:
                 last_issues = (
@@ -97,17 +102,30 @@ class Level1PacketInterpreter:
                 continue
 
             metrics.append(generated.metrics)
+            normalized_output = normalize_level1_traceability(
+                generated.output.model_copy(
+                    update={
+                        "schema_version": self.settings.analysis_schema_version,
+                        "packet_key": packet.packet_key,
+                    }
+                ),
+                evidence_by_id={evidence.id: evidence for evidence in packet.evidence},
+                numeric_facts_by_id={
+                    numeric_fact.numeric_fact_id: numeric_fact
+                    for numeric_fact in packet.numeric_facts
+                },
+            )
             try:
                 validated = self.validator.validate_level1(
                     packet,
-                    generated.output,
+                    normalized_output,
                     allowed_years=(source_year, target_year),
                 )
             except InterpretationValidationError as error:
                 last_issues = error.issues
                 if attempt + 1 >= max_calls:
                     raise Level1InterpretationRejectedError(last_issues) from error
-                messages.extend(self._validation_repair_messages(generated.output, last_issues))
+                messages.append(self.prompt_renderer.repair_message(last_issues))
                 continue
 
             return Level1InterpretationResult(
@@ -119,13 +137,3 @@ class Level1PacketInterpreter:
             )
 
         raise Level1InterpretationRejectedError(last_issues)
-
-    def _validation_repair_messages(
-        self,
-        invalid_output: Level1PacketInterpretation,
-        issues: tuple[str, ...],
-    ) -> tuple[AnalysisMessage, AnalysisMessage]:
-        return (
-            AnalysisMessage(role="assistant", content=invalid_output.model_dump_json()),
-            self.prompt_renderer.repair_message(issues),
-        )

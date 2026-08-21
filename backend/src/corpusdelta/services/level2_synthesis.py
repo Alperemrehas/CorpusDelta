@@ -4,11 +4,12 @@ from corpusdelta.core.config import Settings
 from corpusdelta.schemas.interpretation import Level2ComparisonSynthesis
 from corpusdelta.services.analysis_llm import (
     AnalysisGenerationMetrics,
-    AnalysisMessage,
     AnalysisOutputTruncatedError,
     AnalysisStructuredOutputError,
     OllamaAnalysisClient,
 )
+from corpusdelta.services.interpretation_normalization import normalize_level2_traceability
+from corpusdelta.services.interpretation_output_schema import level2_output_schema
 from corpusdelta.services.interpretation_prompts import Level2PromptRenderer
 from corpusdelta.services.interpretation_validation import (
     InterpretationOutputValidator,
@@ -71,7 +72,11 @@ class Level2ComparisonSynthesizer:
                     messages,
                     model=model,
                     output_type=Level2ComparisonSynthesis,
-                    max_output_tokens=self.settings.analysis_synthesis_max_output_tokens,
+                    max_output_tokens=(
+                        self.settings.analysis_synthesis_max_output_tokens * (4 if attempt else 1)
+                    ),
+                    output_schema=level2_output_schema(self.settings, context.synthesis_input),
+                    think_level="low" if attempt else None,
                 )
             except AnalysisOutputTruncatedError:
                 last_issues = (
@@ -92,10 +97,20 @@ class Level2ComparisonSynthesizer:
                 continue
 
             metrics.append(generated.metrics)
+            normalized_output = normalize_level2_traceability(
+                generated.output.model_copy(
+                    update={
+                        "schema_version": self.settings.analysis_schema_version,
+                        "coverage": context.synthesis_input.coverage,
+                    }
+                ),
+                evidence_by_id=context.evidence_by_id,
+                numeric_facts_by_id=context.numeric_facts_by_id,
+            )
             try:
                 validated = self.validator.validate_level2(
                     context.synthesis_input,
-                    generated.output,
+                    normalized_output,
                     evidence_by_id=context.evidence_by_id,
                     numeric_facts_by_id=context.numeric_facts_by_id,
                 )
@@ -103,7 +118,7 @@ class Level2ComparisonSynthesizer:
                 last_issues = error.issues
                 if attempt + 1 >= max_calls:
                     raise Level2SynthesisRejectedError(last_issues) from error
-                messages.extend(self._validation_repair_messages(generated.output, last_issues))
+                messages.append(self.prompt_renderer.repair_message(last_issues))
                 continue
 
             return Level2SynthesisResult(
@@ -115,13 +130,3 @@ class Level2ComparisonSynthesizer:
             )
 
         raise Level2SynthesisRejectedError(last_issues)
-
-    def _validation_repair_messages(
-        self,
-        invalid_output: Level2ComparisonSynthesis,
-        issues: tuple[str, ...],
-    ) -> tuple[AnalysisMessage, AnalysisMessage]:
-        return (
-            AnalysisMessage(role="assistant", content=invalid_output.model_dump_json()),
-            self.prompt_renderer.repair_message(issues),
-        )

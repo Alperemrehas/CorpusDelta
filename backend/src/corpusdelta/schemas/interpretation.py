@@ -51,7 +51,10 @@ class NumericFact(BaseModel):
     target_value: str
     absolute_delta: str
     relative_percentage_change: str | None
+    relative_percentage_change_display: str | None = None
     percentage_point_delta: str | None
+    percentage_point_delta_display: str | None = None
+    numeric_presentation_policy_version: int = Field(default=1, ge=1)
     reason: str | None = None
     evidence_ids: list[uuid.UUID]
 

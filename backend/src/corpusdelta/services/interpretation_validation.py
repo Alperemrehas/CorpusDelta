@@ -1,9 +1,7 @@
-import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from enum import StrEnum
 
 from corpusdelta.core.config import Settings
 from corpusdelta.schemas.interpretation import (
@@ -15,6 +13,13 @@ from corpusdelta.schemas.interpretation import (
     Level2SynthesisInput,
     NumericFact,
     PacketEvidence,
+)
+from corpusdelta.services.interpretation_numeric_policy import (
+    NumericKind,
+    NumericToken,
+    extract_numeric_tokens,
+    render_authoritative_numeric_value,
+    uncited_numeric_literals,
 )
 
 
@@ -29,32 +34,10 @@ class InterpretationValidationError(RuntimeError):
         super().__init__("; ".join(normalized))
 
 
-class NumericKind(StrEnum):
-    NUMBER = "NUMBER"
-    PERCENT = "PERCENT"
-    PERCENTAGE_POINT = "PERCENTAGE_POINT"
-
-
-@dataclass(frozen=True)
-class _NumericToken:
-    raw: str
-    value: Decimal
-    kind: NumericKind
-
-
 @dataclass(frozen=True)
 class _AllowedNumeric:
     value: Decimal
     kind: NumericKind
-
-
-# Avoid identifiers such as OBJ-121 while accepting signed/decimal values in prose.
-_NUMBER_RE = re.compile(
-    r"(?<![\w-])(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
-    r"(?P<suffix>\s*(?:%|percent|percentage\s+points?|pp))?"
-    r"(?![\w-])",
-    re.IGNORECASE,
-)
 
 
 class InterpretationOutputValidator:
@@ -92,6 +75,7 @@ class InterpretationOutputValidator:
                 self._validate_observation(
                     label=f"claim[{index}]",
                     statement=claim.statement,
+                    caveat=claim.caveat,
                     comparison_item_ids=claim.comparison_item_ids,
                     evidence_ids=claim.evidence_ids,
                     numeric_fact_ids=claim.numeric_fact_ids,
@@ -109,6 +93,7 @@ class InterpretationOutputValidator:
                 self._validate_observation(
                     label=f"contradiction[{index}]",
                     statement=contradiction.statement,
+                    caveat=contradiction.caveat,
                     comparison_item_ids=contradiction.comparison_item_ids,
                     evidence_ids=contradiction.evidence_ids,
                     numeric_fact_ids=contradiction.numeric_fact_ids,
@@ -120,6 +105,14 @@ class InterpretationOutputValidator:
                     allowed_years=allowed_years,
                 )
             )
+
+        issues.extend(
+            self._validate_uncited_metadata_numeric_literals(
+                headline=output.headline,
+                uncertainties=output.uncertainties,
+                limitations=output.limitations,
+            )
+        )
 
         if issues:
             raise InterpretationValidationError(issues)
@@ -164,11 +157,32 @@ class InterpretationOutputValidator:
         if set(numeric_facts_by_id) != allowed_numeric_ids:
             issues.append("Level 2 numeric provenance does not match validated Level 1 citations")
 
+        inherited_substantive_count = sum(
+            len(packet.claims)
+            + sum(
+                1
+                for contradiction in packet.contradictions
+                if contradiction.classification != "NONE"
+            )
+            for packet in synthesis_input.packets
+        )
+        output_substantive_count = len(output.claims) + sum(
+            1 for contradiction in output.contradictions if contradiction.classification != "NONE"
+        )
+        if inherited_substantive_count > 0 and output_substantive_count == 0:
+            issues.append(
+                "Level 2 synthesis omitted all grounded observations despite substantive "
+                "validated Level 1 input"
+            )
+        if output_substantive_count > 0 and not output.major_themes:
+            issues.append("Level 2 substantive synthesis requires at least one major theme")
+
         for index, claim in enumerate(output.claims):
             issues.extend(
                 self._validate_observation(
                     label=f"level2.claim[{index}]",
                     statement=claim.statement,
+                    caveat=claim.caveat,
                     comparison_item_ids=claim.comparison_item_ids,
                     evidence_ids=claim.evidence_ids,
                     numeric_fact_ids=claim.numeric_fact_ids,
@@ -189,6 +203,7 @@ class InterpretationOutputValidator:
                 self._validate_observation(
                     label=f"level2.contradiction[{index}]",
                     statement=contradiction.statement,
+                    caveat=contradiction.caveat,
                     comparison_item_ids=contradiction.comparison_item_ids,
                     evidence_ids=contradiction.evidence_ids,
                     numeric_fact_ids=contradiction.numeric_fact_ids,
@@ -204,6 +219,15 @@ class InterpretationOutputValidator:
                 )
             )
 
+        issues.extend(
+            self._validate_uncited_metadata_numeric_literals(
+                headline=output.headline,
+                major_themes=output.major_themes,
+                uncertainties=output.uncertainties,
+                limitations=output.limitations,
+            )
+        )
+
         if issues:
             raise InterpretationValidationError(issues)
         return output
@@ -213,6 +237,7 @@ class InterpretationOutputValidator:
         *,
         label: str,
         statement: str,
+        caveat: str | None,
         comparison_item_ids: Sequence[uuid.UUID],
         evidence_ids: Sequence[uuid.UUID],
         numeric_fact_ids: Sequence[str],
@@ -269,19 +294,55 @@ class InterpretationOutputValidator:
                     f"{fact.numeric_fact_id}"
                 )
 
+        selected_evidence = [
+            evidence_by_id[evidence_id]
+            for evidence_id in cited_evidence
+            if evidence_id in evidence_by_id
+        ]
         issues.extend(
             self._validate_numeric_literals(
                 label=label,
                 statement=statement,
                 facts=selected_facts,
-                evidence=(
-                    evidence_by_id[evidence_id]
-                    for evidence_id in cited_evidence
-                    if evidence_id in evidence_by_id
-                ),
+                evidence=selected_evidence,
                 allowed_years=allowed_years,
             )
         )
+        if caveat:
+            issues.extend(
+                self._validate_numeric_literals(
+                    label=f"{label}.caveat",
+                    statement=caveat,
+                    facts=selected_facts,
+                    evidence=selected_evidence,
+                    allowed_years=allowed_years,
+                )
+            )
+        return issues
+
+    def _validate_uncited_metadata_numeric_literals(
+        self,
+        *,
+        headline: str,
+        major_themes: Sequence[str] = (),
+        uncertainties: Sequence[str],
+        limitations: Sequence[str],
+    ) -> list[str]:
+        fields = [
+            ("headline", headline),
+            *((f"major_themes[{index}]", value) for index, value in enumerate(major_themes)),
+            *((f"uncertainties[{index}]", value) for index, value in enumerate(uncertainties)),
+            *((f"limitations[{index}]", value) for index, value in enumerate(limitations)),
+        ]
+        issues: list[str] = []
+        for label, value in fields:
+            literals = uncited_numeric_literals(value)
+            if literals:
+                rendered = ", ".join(repr(literal) for literal in literals[:5])
+                issues.append(
+                    f"{label} contains uncited numeric literal(s) {rendered}; "
+                    "put quantitative facts only in cited claims or contradictions"
+                )
         return issues
 
     def _validate_numeric_literals(
@@ -322,23 +383,8 @@ class InterpretationOutputValidator:
         return issues
 
     @staticmethod
-    def _extract_numeric_tokens(statement: str) -> list[_NumericToken]:
-        tokens: list[_NumericToken] = []
-        for match in _NUMBER_RE.finditer(statement):
-            raw_number = match.group("number")
-            try:
-                value = Decimal(raw_number.replace(",", ""))
-            except InvalidOperation:
-                continue
-            suffix = (match.group("suffix") or "").strip().lower()
-            if suffix in {"pp", "percentage point", "percentage points"}:
-                kind = NumericKind.PERCENTAGE_POINT
-            elif suffix == "%" or suffix.startswith("percent"):
-                kind = NumericKind.PERCENT
-            else:
-                kind = NumericKind.NUMBER
-            tokens.append(_NumericToken(raw=match.group(0).strip(), value=value, kind=kind))
-        return tokens
+    def _extract_numeric_tokens(statement: str) -> list[NumericToken]:
+        return extract_numeric_tokens(statement)
 
     @staticmethod
     def _allowed_numeric_values(facts: Sequence[NumericFact]) -> list[_AllowedNumeric]:
@@ -367,10 +413,26 @@ class InterpretationOutputValidator:
                         fact.relative_percentage_change, NumericKind.PERCENT
                     )
                 )
+                allowed.append(
+                    _AllowedNumeric(
+                        value=render_authoritative_numeric_value(
+                            fact.relative_percentage_change, NumericKind.PERCENT
+                        ).value,
+                        kind=NumericKind.PERCENT,
+                    )
+                )
             if fact.percentage_point_delta is not None:
                 allowed.extend(
                     InterpretationOutputValidator._decimal_candidate(
                         fact.percentage_point_delta, NumericKind.PERCENTAGE_POINT
+                    )
+                )
+                allowed.append(
+                    _AllowedNumeric(
+                        value=render_authoritative_numeric_value(
+                            fact.percentage_point_delta, NumericKind.PERCENTAGE_POINT
+                        ).value,
+                        kind=NumericKind.PERCENTAGE_POINT,
                     )
                 )
         return allowed

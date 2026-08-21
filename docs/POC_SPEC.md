@@ -204,3 +204,33 @@ The primary success criterion is not UI completeness.
 The POC succeeds when two real large reports can be ingested and both:
 same-family temporal comparison and different-family semantic comparison
 produce detailed, source-traceable analytical results.
+
+MILESTONE ROADMAP
+
+- M1 — Foundation: COMPLETE
+- M2 — Document Ingestion: COMPLETE
+- M3 — Embeddings & Retrieval: COMPLETE
+- M4 — Deterministic Temporal Comparison: COMPLETE
+- M4B — Evidence-Grounded AI Interpretation: COMPLETE FOR POC
+- M5 — Multi-Report Temporal Analysis: NEXT
+- M6 — Cumulative Event/Corpus Evolution and Final POC UI
+
+M4B POC ACCEPTANCE
+
+Slice 10 is complete at POC acceptance level. Real-model end-to-end validation demonstrated that
+the deterministic M4 comparison remains READY when an AI interpretation is rejected, and that the
+last READY interpretation remains readable until a replacement reaches READY. Fresh candidates and
+packet checkpoints are isolated, and the dedicated analysis queue enforces bounded concurrency.
+
+The interpretation boundary uses bounded structured output, packet-local evidence authority, and
+deterministic comparison-item and NumericFact traceability. Invalid optional uncertainty and
+limitation entries may be omitted as whole entries without rewriting model meaning. Numeric
+Presentation Policy v1 provides deterministic canonical relative-percentage and percentage-point
+representations while preserving exact M4 values and distinct numeric semantics. Prompt contract v4
+and packet format v2 are included in interpretation configuration and packet fingerprints.
+
+The strict validator rejects unsupported or model-altered numbers instead of silently accepting
+them. Fresh-candidate creation and safe replacement were exercised through the real runtime. The
+fresh v4/packet-v2 candidate did not complete every packet; remaining failures are local-model
+strict-contract compliance and reliability hardening concerns, not corruption of deterministic
+comparison results. They are non-blocking for M5 and tracked in `docs/TODO.md`.

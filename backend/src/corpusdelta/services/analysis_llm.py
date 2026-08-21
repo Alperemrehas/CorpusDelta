@@ -128,13 +128,15 @@ class OllamaAnalysisClient:
         model: ResolvedModel,
         output_type: type[OutputT],
         max_output_tokens: int,
+        output_schema: dict[str, Any] | None = None,
+        think_level: Literal["false", "low", "medium", "high"] | None = None,
     ) -> StructuredAnalysisResult[OutputT]:
         if not messages or any(not message.content.strip() for message in messages):
             raise AnalysisConfigurationError("Analysis messages cannot be empty")
         if max_output_tokens <= 0:
             raise AnalysisConfigurationError("Analysis output token limit must be positive")
 
-        think = self._think_value(model)
+        think = self._think_value(model, override=think_level)
         response = self._request(
             "POST",
             "/api/chat",
@@ -144,11 +146,12 @@ class OllamaAnalysisClient:
                     {"role": message.role, "content": message.content} for message in messages
                 ],
                 "stream": False,
-                "format": output_type.model_json_schema(),
+                "format": output_schema or output_type.model_json_schema(),
                 "think": think,
                 "options": {
                     "temperature": self.settings.analysis_temperature,
                     "num_predict": max_output_tokens,
+                    "num_ctx": self.settings.analysis_context_window,
                 },
             },
         )
@@ -211,8 +214,13 @@ class OllamaAnalysisClient:
         )
         return StructuredAnalysisResult(model=model, output=output, metrics=metrics)
 
-    def _think_value(self, model: ResolvedModel) -> bool | str:
-        level = self.settings.analysis_think_level
+    def _think_value(
+        self,
+        model: ResolvedModel,
+        *,
+        override: Literal["false", "low", "medium", "high"] | None = None,
+    ) -> bool | str:
+        level = override or self.settings.analysis_think_level
         if model.canonical_name.startswith("gpt-oss:"):
             if level == "false":
                 raise AnalysisConfigurationError(

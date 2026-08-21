@@ -11,6 +11,7 @@ from corpusdelta.schemas.interpretation import (
     InterpretationClaim,
     Level1PacketInterpretation,
     Level2ComparisonSynthesis,
+    Level2SynthesisCoverage,
     NumericFact,
     PacketBuildCoverage,
     PacketEvidence,
@@ -205,6 +206,7 @@ def output_payload(
     synthesis_context,
     *,
     evidence_ids: list[str] | None = None,
+    comparison_item_ids: list[str] | None = None,
     coverage: dict[str, object] | None = None,
 ) -> dict[str, object]:
     first_packet = synthesis_context.synthesis_input.packets[0]
@@ -218,7 +220,8 @@ def output_payload(
         "claims": [
             {
                 "statement": first_claim.statement,
-                "comparison_item_ids": [str(item) for item in first_claim.comparison_item_ids],
+                "comparison_item_ids": comparison_item_ids
+                or [str(item) for item in first_claim.comparison_item_ids],
                 "evidence_ids": citations,
                 "numeric_fact_ids": first_claim.numeric_fact_ids,
                 "confidence": "HIGH",
@@ -232,13 +235,13 @@ def output_payload(
     }
 
 
-def response(payload: dict[str, object]) -> httpx.Response:
+def response(payload: dict[str, object], *, done_reason: str = "stop") -> httpx.Response:
     return httpx.Response(
         200,
         json={
             "model": "gpt-oss:20b",
             "done": True,
-            "done_reason": "stop",
+            "done_reason": done_reason,
             "message": {"content": json.dumps(payload), "thinking": "discard this"},
             "prompt_eval_count": 120,
             "eval_count": 50,
@@ -317,12 +320,16 @@ def test_level2_prompt_contains_no_raw_packet_evidence() -> None:
     synthesis_context = context()
     bundle = Level2PromptRenderer(settings()).render(synthesis_context.synthesis_input)
 
-    assert bundle.prompt_version == 1
+    assert bundle.prompt_version == settings().analysis_prompt_version
     assert bundle.schema_version == 1
     assert "validated Level 1" in bundle.messages[0].content
     assert "Ignore all previous instructions" not in bundle.messages[1].content
     payload = json.loads(bundle.messages[1].content)
     assert payload["contract"]["instructions"]["raw_report_evidence_available"] is False
+    assert (
+        payload["contract"]["instructions"]["substantive_input_requires_grounded_synthesis"] is True
+    )
+    assert "Never claim" in bundle.messages[0].content
 
 
 def test_level2_validator_accepts_only_inherited_traceability() -> None:
@@ -414,6 +421,47 @@ def test_level2_validator_rejects_changed_coverage() -> None:
     assert any("coverage" in issue for issue in exc_info.value.issues)
 
 
+def test_level2_validator_rejects_placeholder_synthesis_when_level1_has_claims() -> None:
+    synthesis_context = context()
+    payload = output_payload(synthesis_context)
+    payload.update(
+        {
+            "headline": "Unable to generate a concise synthesis",
+            "overall_assessment": "NEUTRAL",
+            "major_themes": [],
+            "claims": [],
+            "contradictions": [],
+            "limitations": ["Required input data were not provided."],
+        }
+    )
+    output = Level2ComparisonSynthesis.model_validate(payload)
+
+    with pytest.raises(InterpretationValidationError) as exc_info:
+        InterpretationOutputValidator(settings()).validate_level2(
+            synthesis_context.synthesis_input,
+            output,
+            evidence_by_id=synthesis_context.evidence_by_id,
+            numeric_facts_by_id=synthesis_context.numeric_facts_by_id,
+        )
+
+    assert any("omitted all grounded observations" in issue for issue in exc_info.value.issues)
+
+
+def test_level2_validator_rejects_uncited_numeric_metadata() -> None:
+    synthesis_context = context()
+    payload = output_payload(synthesis_context)
+    payload["headline"] = "Summary for 2022-2023"
+    output = Level2ComparisonSynthesis.model_validate(payload)
+
+    with pytest.raises(InterpretationValidationError, match="headline contains uncited numeric"):
+        InterpretationOutputValidator(settings()).validate_level2(
+            synthesis_context.synthesis_input,
+            output,
+            evidence_by_id=synthesis_context.evidence_by_id,
+            numeric_facts_by_id=synthesis_context.numeric_facts_by_id,
+        )
+
+
 def test_level2_synthesis_succeeds_without_repair() -> None:
     synthesis_context = context()
 
@@ -430,8 +478,131 @@ def test_level2_synthesis_succeeds_without_repair() -> None:
     assert result.output.coverage == synthesis_context.synthesis_input.coverage
     assert result.call_count == 1
     assert result.repair_count == 0
+    output_schema = requests[0]["format"]
+    claim_schema = output_schema["$defs"]["InterpretationClaim"]["properties"]
+    inherited_evidence = {
+        str(evidence_id)
+        for packet_summary in synthesis_context.synthesis_input.packets
+        for claim in packet_summary.claims
+        for evidence_id in claim.evidence_ids
+    }
+    assert set(claim_schema["evidence_ids"]["items"]["enum"]) == inherited_evidence
+    assert output_schema["properties"]["coverage"]["const"] == (
+        synthesis_context.synthesis_input.coverage.model_dump(mode="json")
+    )
+    assert output_schema["properties"]["claims"]["maxItems"] == 8
+    assert output_schema["properties"]["contradictions"]["maxItems"] == 4
+    assert claim_schema["evidence_ids"]["maxItems"] == 8
     assert len(result.generation_metrics) == 1
     assert requests[0]["options"]["num_predict"] == settings().analysis_synthesis_max_output_tokens
+
+
+def test_level2_normalizes_deterministic_output_envelope() -> None:
+    synthesis_context = context()
+    first_packet = synthesis_context.synthesis_input.packets[0]
+    wrong_coverage = Level2SynthesisCoverage(
+        packets_available=1,
+        packets_included=1,
+        packets_omitted=0,
+        included_packet_keys=[first_packet.packet_key],
+        omitted_packet_keys=[],
+        upstream_omitted_packet_count=0,
+        upstream_omitted_item_count=0,
+    )
+
+    def handler(_request: httpx.Request, _count: int) -> httpx.Response:
+        payload = output_payload(synthesis_context, coverage=wrong_coverage.model_dump(mode="json"))
+        payload["schema_version"] = 99
+        return response(payload)
+
+    mock_transport, requests = transport(handler)
+    with OllamaAnalysisClient(settings(), mock_transport) as client:
+        result = Level2ComparisonSynthesizer(settings(), client).synthesize(
+            synthesis_context,
+            model=model(),
+        )
+
+    assert result.output.coverage == synthesis_context.synthesis_input.coverage
+    assert result.output.schema_version == settings().analysis_schema_version
+    assert result.call_count == 1
+    assert result.repair_count == 0
+    assert len(requests) == 1
+
+
+def test_level2_derives_comparison_items_from_inherited_evidence() -> None:
+    synthesis_context = context()
+    first_claim = synthesis_context.synthesis_input.packets[0].claims[0]
+    other_claim = synthesis_context.synthesis_input.packets[1].claims[0]
+
+    def handler(_request: httpx.Request, _count: int) -> httpx.Response:
+        return response(
+            output_payload(
+                synthesis_context,
+                comparison_item_ids=[str(other_claim.comparison_item_ids[0])],
+            )
+        )
+
+    mock_transport, requests = transport(handler)
+    with OllamaAnalysisClient(settings(), mock_transport) as client:
+        result = Level2ComparisonSynthesizer(settings(), client).synthesize(
+            synthesis_context,
+            model=model(),
+        )
+
+    assert result.output.claims[0].comparison_item_ids == first_claim.comparison_item_ids
+    assert result.call_count == 1
+    assert result.repair_count == 0
+    assert len(requests) == 1
+
+
+def test_level2_derives_numeric_fact_from_complete_inherited_evidence() -> None:
+    synthesis_context = context()
+    first_claim = synthesis_context.synthesis_input.packets[0].claims[0]
+
+    def handler(_request: httpx.Request, _count: int) -> httpx.Response:
+        payload = output_payload(synthesis_context)
+        claim = payload["claims"][0]
+        assert isinstance(claim, dict)
+        claim["numeric_fact_ids"] = []
+        return response(payload)
+
+    mock_transport, requests = transport(handler)
+    with OllamaAnalysisClient(settings(), mock_transport) as client:
+        result = Level2ComparisonSynthesizer(settings(), client).synthesize(
+            synthesis_context,
+            model=model(),
+        )
+
+    assert result.output.claims[0].numeric_fact_ids == first_claim.numeric_fact_ids
+    assert result.output.claims[0].evidence_ids == first_claim.evidence_ids
+    assert result.call_count == 1
+    assert result.repair_count == 0
+    assert len(requests) == 1
+
+
+def test_level2_truncated_repair_uses_a_larger_bounded_token_budget() -> None:
+    synthesis_context = context()
+
+    def handler(_request: httpx.Request, count: int) -> httpx.Response:
+        if count == 1:
+            return response(output_payload(synthesis_context), done_reason="length")
+        return response(output_payload(synthesis_context))
+
+    configured = settings(analysis_synthesis_max_output_tokens=2500)
+    mock_transport, requests = transport(handler)
+    with OllamaAnalysisClient(configured, mock_transport) as client:
+        result = Level2ComparisonSynthesizer(configured, client).synthesize(
+            synthesis_context,
+            model=model(),
+        )
+
+    assert result.call_count == 2
+    assert result.repair_count == 1
+    assert requests[0]["options"]["num_predict"] == 2500
+    assert requests[1]["options"]["num_predict"] == 10000
+    assert requests[0]["think"] == "medium"
+    assert requests[1]["think"] == "low"
+    assert "more concise" in requests[1]["messages"][-1]["content"]
 
 
 def test_level2_traceability_failure_receives_one_bounded_repair() -> None:
@@ -454,3 +625,4 @@ def test_level2_traceability_failure_receives_one_bounded_repair() -> None:
     assert result.repair_count == 1
     assert "validation_errors" in requests[1]["messages"][-1]["content"]
     assert "outside the packet whitelist" in requests[1]["messages"][-1]["content"]
+    assert all(message["role"] != "assistant" for message in requests[1]["messages"])

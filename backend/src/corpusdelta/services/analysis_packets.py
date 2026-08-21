@@ -22,6 +22,11 @@ from corpusdelta.schemas.interpretation import (
     PacketFinding,
     PacketLocalCoverage,
 )
+from corpusdelta.services.interpretation_numeric_policy import (
+    NUMERIC_PRESENTATION_POLICY_VERSION,
+    NumericKind,
+    render_authoritative_numeric_value,
+)
 
 
 class AnalysisPacketConstructionError(RuntimeError):
@@ -608,6 +613,16 @@ class AnalysisPacketBuilder:
                 f"Numeric comparison item {item.id} is missing fields: {', '.join(missing)}"
             )
         evidence_ids = sorted((evidence.id for evidence in item.evidence), key=str)
+        relative_percentage_change = (
+            str(result["relative_percentage_change"])
+            if result.get("relative_percentage_change") is not None
+            else None
+        )
+        percentage_point_delta = (
+            str(result["percentage_point_delta"])
+            if result.get("percentage_point_delta") is not None
+            else None
+        )
         return NumericFact(
             numeric_fact_id=f"numeric:{item.id}",
             comparison_item_id=item.id,
@@ -619,16 +634,23 @@ class AnalysisPacketBuilder:
             source_value=str(result["source_value"]),
             target_value=str(result["target_value"]),
             absolute_delta=str(result["absolute_delta"]),
-            relative_percentage_change=(
-                str(result["relative_percentage_change"])
-                if result.get("relative_percentage_change") is not None
+            relative_percentage_change=relative_percentage_change,
+            relative_percentage_change_display=(
+                render_authoritative_numeric_value(
+                    relative_percentage_change, NumericKind.PERCENT
+                ).display
+                if relative_percentage_change is not None
                 else None
             ),
-            percentage_point_delta=(
-                str(result["percentage_point_delta"])
-                if result.get("percentage_point_delta") is not None
+            percentage_point_delta=percentage_point_delta,
+            percentage_point_delta_display=(
+                render_authoritative_numeric_value(
+                    percentage_point_delta, NumericKind.PERCENTAGE_POINT
+                ).display
+                if percentage_point_delta is not None
                 else None
             ),
+            numeric_presentation_policy_version=NUMERIC_PRESENTATION_POLICY_VERSION,
             reason=str(result["reason"]) if result.get("reason") is not None else None,
             evidence_ids=evidence_ids,
         )

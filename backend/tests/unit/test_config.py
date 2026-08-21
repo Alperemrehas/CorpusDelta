@@ -53,6 +53,7 @@ def test_analysis_settings_defaults_and_validation() -> None:
     assert settings.auto_interpret_comparisons is True
     assert settings.analysis_temperature == 0
     assert settings.analysis_think_level == "medium"
+    assert settings.analysis_context_window == 32768
     assert settings.celery_analysis_queue == "analysis"
     assert settings.analysis_worker_concurrency == 1
 

@@ -263,6 +263,85 @@ def test_percentage_and_percentage_point_units_are_not_interchangeable() -> None
         InterpretationOutputValidator(settings()).validate_level1(packet, output)
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "The relative increase was 10.95890410958904109589041096%.",
+        "The relative increase was 10.96%.",
+    ],
+)
+def test_exact_and_canonical_relative_percentages_are_authoritative(statement: str) -> None:
+    packet = make_packet()
+    fact = packet.numeric_facts[0]
+    claim = valid_output(packet).claims[0].model_copy(update={"statement": statement})
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+    assert claim.numeric_fact_ids == [fact.numeric_fact_id]
+
+
+def test_canonical_decimal_allows_lexically_equivalent_trailing_zero_form() -> None:
+    packet = make_packet()
+    fact = packet.numeric_facts[0].model_copy(
+        update={"relative_percentage_change": "75.10170870626525630593978845"}
+    )
+    packet = packet.model_copy(update={"numeric_facts": [fact]})
+    claim = (
+        valid_output(packet)
+        .claims[0]
+        .model_copy(update={"statement": "The relative increase was 75.1%."})
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+@pytest.mark.parametrize("literal", ["75.11%", "75.1001%", "75%"])
+def test_nearby_or_independently_rounded_percentages_are_rejected(literal: str) -> None:
+    packet = make_packet()
+    fact = packet.numeric_facts[0].model_copy(
+        update={"relative_percentage_change": "75.10170870626525630593978845"}
+    )
+    packet = packet.model_copy(update={"numeric_facts": [fact]})
+    claim = (
+        valid_output(packet)
+        .claims[0]
+        .model_copy(update={"statement": f"The relative increase was {literal}."})
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="unsupported numeric literal"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_canonical_percentage_requires_its_cited_numeric_fact() -> None:
+    packet = make_packet()
+    claim = (
+        valid_output(packet)
+        .claims[0]
+        .model_copy(
+            update={"statement": "The relative increase was 10.96%.", "numeric_fact_ids": []}
+        )
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="10.96%"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_canonical_percentage_point_cannot_masquerade_as_percent() -> None:
+    packet = make_packet()
+    fact = packet.numeric_facts[0].model_copy(update={"percentage_point_delta": "-2.345"})
+    packet = packet.model_copy(update={"numeric_facts": [fact]})
+    claim = (
+        valid_output(packet).claims[0].model_copy(update={"statement": "The change was -2.35%."})
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="-2.35%"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
 def test_pages_and_explicit_document_years_are_allowed_without_numeric_facts() -> None:
     packet = make_packet()
     section = packet.findings[0]
@@ -310,3 +389,27 @@ def test_contradiction_uses_the_same_evidence_and_numeric_boundary_rules() -> No
     )
 
     assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+def test_uncited_headline_rejects_invented_calendar_year() -> None:
+    packet = make_packet()
+    output = valid_output(packet).model_copy(
+        update={"headline": "Reported success changed across 2022 and 2023"}
+    )
+
+    with pytest.raises(InterpretationValidationError, match="headline contains uncited numeric"):
+        InterpretationOutputValidator(settings()).validate_level1(
+            packet, output, allowed_years=[2025, 2026]
+        )
+
+
+def test_caveat_numeric_literals_use_the_same_authoritative_boundary() -> None:
+    packet = make_packet()
+    output = valid_output(packet)
+    claim = output.claims[0].model_copy(update={"caveat": "The target might instead be 85%."})
+    output = output.model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="85%"):
+        InterpretationOutputValidator(settings()).validate_level1(
+            packet, output, allowed_years=[2025, 2026]
+        )

@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     analysis_http_retry_backoff_seconds: float = Field(gt=0)
     analysis_temperature: float = Field(ge=0, le=1)
     analysis_think_level: str = Field(min_length=1)
+    analysis_context_window: int = Field(gt=0)
     analysis_prompt_version: int = Field(gt=0)
     analysis_schema_version: int = Field(gt=0)
     analysis_packet_format_version: int = Field(gt=0)
