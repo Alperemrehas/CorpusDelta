@@ -48,6 +48,30 @@ class Settings(BaseSettings):
     comparison_semantic_top_k: int = Field(gt=0, le=100)
     celery_comparison_max_retries: int = Field(ge=0)
     celery_comparison_retry_backoff_seconds: int = Field(gt=0)
+    ollama_analysis_model: str = Field(min_length=1)
+    auto_interpret_comparisons: bool = True
+    analysis_connect_timeout_seconds: float = Field(gt=0)
+    analysis_read_timeout_seconds: float = Field(gt=0)
+    analysis_http_max_retries: int = Field(ge=0)
+    analysis_http_retry_backoff_seconds: float = Field(gt=0)
+    analysis_temperature: float = Field(ge=0, le=1)
+    analysis_think_level: str = Field(min_length=1)
+    analysis_context_window: int = Field(gt=0)
+    analysis_prompt_version: int = Field(gt=0)
+    analysis_schema_version: int = Field(gt=0)
+    analysis_packet_format_version: int = Field(gt=0)
+    analysis_selection_version: int = Field(gt=0)
+    analysis_packet_max_characters: int = Field(gt=0)
+    analysis_packet_max_evidence: int = Field(gt=0)
+    analysis_packet_max_numeric_changes: int = Field(gt=0)
+    analysis_max_packets: int = Field(gt=0)
+    analysis_packet_max_output_tokens: int = Field(gt=0)
+    analysis_synthesis_max_output_tokens: int = Field(gt=0)
+    analysis_repair_attempts: int = Field(ge=0)
+    celery_analysis_queue: str = Field(min_length=1)
+    analysis_worker_concurrency: int = Field(gt=0)
+    celery_analysis_max_retries: int = Field(ge=0)
+    celery_analysis_retry_backoff_seconds: int = Field(gt=0)
 
     @model_validator(mode="after")
     def validate_embedding_configuration(self) -> "Settings":
@@ -63,6 +87,8 @@ class Settings(BaseSettings):
             required={"query"},
             name="EMBEDDING_QUERY_TEMPLATE",
         )
+        if self.analysis_think_level not in {"false", "low", "medium", "high"}:
+            raise ValueError("ANALYSIS_THINK_LEVEL must be one of: false, low, medium, high")
         return self
 
     @staticmethod

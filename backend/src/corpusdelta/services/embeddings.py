@@ -10,6 +10,20 @@ from typing import Any
 import httpx
 
 from corpusdelta.core.config import Settings
+from corpusdelta.services.ollama_models import (
+    OllamaModelAmbiguousError,
+    OllamaModelDigestError,
+    OllamaModelListError,
+    OllamaModelNameError,
+    OllamaModelUnavailableError,
+    resolve_model_from_tags,
+)
+from corpusdelta.services.ollama_models import (
+    ResolvedModel as ResolvedModel,
+)
+from corpusdelta.services.ollama_models import (
+    canonical_model_name as _canonical_model_name,
+)
 
 
 class EmbeddingError(RuntimeError):
@@ -46,23 +60,16 @@ class InputKind(StrEnum):
 
 
 @dataclass(frozen=True)
-class ResolvedModel:
-    requested: str
-    canonical_name: str
-    digest: str
-
-
-@dataclass(frozen=True)
 class EmbeddingBatch:
     model: ResolvedModel
     embeddings: list[list[float]]
 
 
 def canonical_model_name(name: str) -> str:
-    stripped = name.strip()
-    if not stripped:
-        raise EmbeddingConfigurationError("Embedding model cannot be empty")
-    return stripped if ":" in stripped else f"{stripped}:latest"
+    try:
+        return _canonical_model_name(name)
+    except OllamaModelNameError as error:
+        raise EmbeddingConfigurationError("Embedding model cannot be empty") from error
 
 
 def canonical_fingerprint(payload: dict[str, Any]) -> str:
@@ -118,37 +125,16 @@ class OllamaEmbeddingClient:
         response = self._request("GET", "/api/tags")
         try:
             body = response.json()
-            models = body["models"]
-        except (ValueError, KeyError, TypeError) as error:
+        except ValueError as error:
             raise EmbeddingResponseError("Ollama returned an invalid model list") from error
-        if not isinstance(models, list):
-            raise EmbeddingResponseError("Ollama returned an invalid model list")
-
-        canonical = canonical_model_name(self.settings.ollama_embedding_model)
-        matches: list[dict[str, Any]] = []
-        for item in models:
-            if not isinstance(item, dict):
-                continue
-            name = item.get("model") or item.get("name")
-            if isinstance(name, str) and name.strip() and canonical_model_name(name) == canonical:
-                matches.append(item)
-        if len(matches) != 1:
-            raise EmbeddingModelUnavailableError(
-                "Configured embedding model "
-                f"'{self.settings.ollama_embedding_model}' is not installed"
-            )
-        digest = matches[0].get("digest")
-        if (
-            not isinstance(digest, str)
-            or len(digest) != 64
-            or any(character not in "0123456789abcdefABCDEF" for character in digest)
-        ):
-            raise EmbeddingResponseError("Ollama model digest is missing or invalid")
-        return ResolvedModel(
-            requested=self.settings.ollama_embedding_model,
-            canonical_name=canonical,
-            digest=digest,
-        )
+        try:
+            return resolve_model_from_tags(body, requested=self.settings.ollama_embedding_model)
+        except OllamaModelNameError as error:
+            raise EmbeddingConfigurationError("Embedding model cannot be empty") from error
+        except (OllamaModelUnavailableError, OllamaModelAmbiguousError) as error:
+            raise EmbeddingModelUnavailableError(str(error)) from error
+        except (OllamaModelDigestError, OllamaModelListError) as error:
+            raise EmbeddingResponseError(str(error)) from error
 
     def embed(self, texts: Sequence[str], *, model: ResolvedModel) -> EmbeddingBatch:
         if not texts or any(not text for text in texts):

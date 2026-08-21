@@ -10,6 +10,7 @@ from corpusdelta.core.config import get_settings
 from corpusdelta.db.session import SessionLocal, engine
 from corpusdelta.models.comparison import ComparisonStatus
 from corpusdelta.repositories.comparisons import ComparisonRepository
+from corpusdelta.services.analysis_jobs import InterpretationRequestError, request_interpretation
 from corpusdelta.services.comparison_engine import (
     DeterministicComparisonError,
     TemporalComparisonService,
@@ -43,6 +44,7 @@ def compare_temporal(task: Task, comparison_id: str) -> None:
     except DeterministicComparisonError as error:
         logger.exception("Deterministic comparison failure for %s", parsed_id)
         mark_comparison_failed(parsed_id, str(error))
+        return
     except (OperationalError, OSError) as error:
         if task.request.retries < settings.celery_comparison_max_retries:
             base = settings.celery_comparison_retry_backoff_seconds * (2**task.request.retries)
@@ -54,6 +56,23 @@ def compare_temporal(task: Task, comparison_id: str) -> None:
                 max_retries=settings.celery_comparison_max_retries,
             ) from error
         mark_comparison_failed(parsed_id, "Comparison failed after retries")
+        return
     except Exception:
         logger.exception("Unexpected comparison failure for %s", parsed_id)
         mark_comparison_failed(parsed_id, "Comparison failed")
+        return
+
+    if settings.auto_interpret_comparisons:
+        try:
+            request_interpretation(parsed_id, SessionLocal, settings)
+        except InterpretationRequestError:
+            logger.warning(
+                "READY comparison %s could not create its automatic AI interpretation",
+                parsed_id,
+                exc_info=True,
+            )
+        except Exception:
+            logger.exception(
+                "Automatic AI interpretation dispatch failed for READY comparison %s",
+                parsed_id,
+            )

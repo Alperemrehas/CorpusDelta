@@ -8,6 +8,7 @@ import {
   type ComparisonItem,
 } from '../api/comparisons'
 import type { DocumentSummary } from '../api/documents'
+import { AIInterpretation } from './AIInterpretation'
 
 function snapshotText(snapshot: Record<string, unknown>): string {
   if (typeof snapshot.text_excerpt === 'string') return snapshot.text_excerpt
@@ -73,7 +74,7 @@ export function TemporalComparison({ documents }: { documents: DocumentSummary[]
   return (
     <section className="rounded-2xl border border-slate-700 bg-slate-900/70 p-6 lg:col-span-2">
       <h2 className="text-xl font-semibold text-white">Temporal comparison</h2>
-      <p className="mt-2 text-sm text-slate-400">Deterministic same-family evidence comparison. No generated interpretation.</p>
+      <p className="mt-2 text-sm text-slate-400">Deterministic same-family evidence comparison with a separately validated, evidence-grounded AI interpretation.</p>
       <form className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => void submit(event)}>
         <select className="field" value={documentA} onChange={(event) => setDocumentA(event.target.value)}>
           <option value="">Document A</option>
@@ -100,6 +101,7 @@ export function TemporalComparison({ documents }: { documents: DocumentSummary[]
           {comparison.status === 'READY' && <pre className="mt-3 overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-300">{JSON.stringify(comparison.summary, null, 2)}</pre>}
         </div>
       )}
+      {comparison?.status === 'READY' && <AIInterpretation comparison={comparison} documents={documents} />}
       <div className="mt-5 grid gap-3">
         {items.map((item) => (
           <details className="rounded-xl border border-slate-700 bg-slate-950/50 p-4" key={item.id}>

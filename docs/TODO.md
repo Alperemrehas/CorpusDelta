@@ -1,0 +1,20 @@
+# CorpusDelta TODO
+
+## M4B Post-POC Hardening
+
+Status: **POST-POC / NON-BLOCKING FOR M5**
+
+- **M4B-HARDEN-01 — Canonical numeric sign preservation.** The local model may express
+  the magnitude of a negative authoritative relative change without its negative sign, such as
+  emitting `42.86%` for authoritative `-42.86%`. Strict validation correctly rejects it.
+- **M4B-HARDEN-02 — Full strict 22-packet E2E reliability.** Run broader model-compliance
+  evaluation after the POC and improve reliability without weakening evidence or numeric authority.
+- **M4B-HARDEN-03 — Rejected-generation diagnostics.** Persist or safely capture enough rejected
+  generation and repair diagnostics for forensic analysis without reconstructing discarded output.
+- **M4B-HARDEN-04 — Bounded compliance/retry strategy.** Evaluate improved deterministic and prompt
+  repair strategies for valid-but-nonconforming local-model output while preserving bounded
+  execution.
+- **M4B-HARDEN-05 — Model and packet-density evaluation.** Test strict interpretation across sparse
+  and dense packets and additional supported local models.
+- **M4B-HARDEN-06 — Fresh v4/packet-v2 full Level 2 acceptance.** The fresh strict v4/v2 run failed
+  during Level 1 before synthesis; complete full Level 2 real-model acceptance after the POC.
