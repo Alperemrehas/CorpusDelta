@@ -9,6 +9,7 @@ from corpusdelta.api.routes.documents import router as documents_router
 from corpusdelta.api.routes.embeddings import router as embeddings_router
 from corpusdelta.api.routes.health import database_unavailable_response, router
 from corpusdelta.api.routes.interpretations import router as interpretations_router
+from corpusdelta.api.routes.temporal import router as temporal_router
 from corpusdelta.core.config import get_settings
 from corpusdelta.core.logging import configure_logging
 from corpusdelta.db.session import engine
@@ -29,6 +30,7 @@ def create_app() -> FastAPI:
     app.include_router(embeddings_router, prefix="/api")
     app.include_router(comparisons_router, prefix="/api")
     app.include_router(interpretations_router, prefix="/api")
+    app.include_router(temporal_router, prefix="/api")
 
     @app.exception_handler(SQLAlchemyError)
     def handle_database_error(_: Request, error: SQLAlchemyError) -> Response:

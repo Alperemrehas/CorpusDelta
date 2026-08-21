@@ -29,3 +29,7 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
   intermediate measurements that current M4 NUMERIC items do not persist.
 - **M5-HARDEN-04 — Structural renames and splits.** Define row/column rename and table split/merge
   lineage semantics beyond the exact-identity POC baseline.
+- **M5-HARDEN-05 — Optional temporal cache.** Evaluate persisted M5 results only if measured
+  recomputation cost or product requirements justify caching the deterministic output.
+- **M5-HARDEN-06 — Multi-report interpretation.** Add evidence-grounded AI interpretation of
+  deterministic multi-edition results only as a post-POC layer; it must not become temporal authority.

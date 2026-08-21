@@ -212,11 +212,11 @@ MILESTONE ROADMAP
 - M3 — Embeddings & Retrieval: COMPLETE
 - M4 — Deterministic Temporal Comparison: COMPLETE
 - M4B — Evidence-Grounded AI Interpretation: COMPLETE FOR POC
-- M5 — Multi-Report Temporal Analysis: IN PROGRESS
+- M5 — Multi-Report Temporal Analysis: COMPLETE
   - M5.1 — Family Timeline + Adjacent Comparison Plan: COMPLETE
   - M5.2 — Deterministic Temporal Lineage + Evolution Findings: COMPLETE
-  - M5.3 — Persistence/API + 3-Edition Acceptance: NEXT
-- M6 — Cumulative Event/Corpus Evolution and Final POC UI
+  - M5.3 — API + 3-Edition Acceptance: COMPLETE
+- M6 — Cumulative Event/Corpus Evolution and Final POC UI: NEXT
 
 M5 DETERMINISTIC TEMPORAL LINEAGE
 
@@ -230,7 +230,15 @@ Their points and movement signs come only from persisted deterministic M4 numeri
 unchanged numeric findings are not reconstructed from source tables, and inconsistent middle values
 terminate the series. All lineage points and findings reference existing M4 comparison items and
 evidence IDs. The in-memory result and its versioned fingerprint exclude timestamps and retrieval
-order. Persistence, APIs, and three-edition acceptance are deferred to M5.3.
+order. M5.2 deliberately excludes persistence, APIs, and three-edition acceptance.
+
+M5.3 exposes the deterministic result through the read-only family endpoint
+`GET /api/temporal/families/{family_key}`. The response contains the M5.1 timeline and M5.2
+lineage result, including explicit boundaries and M4 provenance references. M5 temporal objects are
+not persisted for the POC: they are inexpensive, reproducible derivations from current persisted M4
+authority. The endpoint never creates or enqueues comparisons and does not invoke an LLM. A generic
+three-edition integration scenario and running-application HTTP smoke test establish the POC happy
+path.
 
 M4B POC ACCEPTANCE
 
