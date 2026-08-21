@@ -214,7 +214,23 @@ MILESTONE ROADMAP
 - M4B — Evidence-Grounded AI Interpretation: COMPLETE FOR POC
 - M5 — Multi-Report Temporal Analysis: IN PROGRESS
   - M5.1 — Family Timeline + Adjacent Comparison Plan: COMPLETE
+  - M5.2 — Deterministic Temporal Lineage + Evolution Findings: COMPLETE
+  - M5.3 — Persistence/API + 3-Edition Acceptance: NEXT
 - M6 — Cumulative Event/Corpus Evolution and Final POC UI
+
+M5 DETERMINISTIC TEMPORAL LINEAGE
+
+M5.2 consumes the M5.1 adjacent-comparison plan without executing missing comparisons. READY M4
+comparisons are chained only through exact shared middle-edition section and table identifiers.
+Missing, stale, unresolved, null, or conflicting authority creates an explicit lineage boundary;
+later READY pairs may start independent lineage segments.
+
+Numeric temporal series require an exact table lineage plus normalized M4 row and column identity.
+Their points and movement signs come only from persisted deterministic M4 numeric findings. Missing
+unchanged numeric findings are not reconstructed from source tables, and inconsistent middle values
+terminate the series. All lineage points and findings reference existing M4 comparison items and
+evidence IDs. The in-memory result and its versioned fingerprint exclude timestamps and retrieval
+order. Persistence, APIs, and three-edition acceptance are deferred to M5.3.
 
 M4B POC ACCEPTANCE
 

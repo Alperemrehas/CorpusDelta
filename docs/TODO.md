@@ -23,3 +23,9 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
 
 - **M5-HARDEN-01 — Same-year edition revisions.** Define explicit revision/version semantics for
   multiple READY documents in the same family and year. M5.1 fails closed until that policy exists.
+- **M5-HARDEN-02 — Semantic lineage recovery.** Evaluate bounded semantic/fuzzy recovery across
+  deterministic lineage breaks without weakening exact M5 authority.
+- **M5-HARDEN-03 — Unchanged numeric intervals.** Add deterministic authority for unchanged
+  intermediate measurements that current M4 NUMERIC items do not persist.
+- **M5-HARDEN-04 — Structural renames and splits.** Define row/column rename and table split/merge
+  lineage semantics beyond the exact-identity POC baseline.

@@ -135,5 +135,16 @@ class ComparisonRepository:
         )
         return items, total
 
+    def all_items_with_evidence(self, comparison_id: uuid.UUID) -> list[ComparisonItem]:
+        """Load the complete deterministic M4 authority for downstream analysis."""
+        return list(
+            self.session.scalars(
+                select(ComparisonItem)
+                .where(ComparisonItem.comparison_id == comparison_id)
+                .options(selectinload(ComparisonItem.evidence))
+                .order_by(ComparisonItem.ordinal, ComparisonItem.id)
+            )
+        )
+
     def add_all(self, items: Sequence[ComparisonItem]) -> None:
         self.session.add_all(items)
