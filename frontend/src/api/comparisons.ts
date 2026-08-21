@@ -20,7 +20,11 @@ export interface ComparisonEvidence {
   id: string
   side: 'SOURCE' | 'TARGET'
   document_id: string
+  section_id: string | null
+  table_id: string | null
+  chunk_id: string | null
   page_numbers: number[]
+  doc_item_refs: string[]
   locator: Record<string, unknown>
   snapshot: Record<string, unknown>
 }
