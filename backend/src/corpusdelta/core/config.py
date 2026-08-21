@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     analysis_worker_concurrency: int = Field(gt=0)
     celery_analysis_max_retries: int = Field(ge=0)
     celery_analysis_retry_backoff_seconds: int = Field(gt=0)
+    ask_max_semantic_evidence: int = Field(default=8, gt=0, le=25)
+    ask_max_table_rows: int = Field(default=12, gt=0, le=50)
+    ask_max_comparison_items: int = Field(default=16, gt=0, le=100)
+    ask_max_temporal_lineages: int = Field(default=12, gt=0, le=50)
+    ask_max_output_tokens: int = Field(default=4096, gt=0)
+    ask_max_context_characters: int = Field(default=60_000, gt=0)
 
     @model_validator(mode="after")
     def validate_embedding_configuration(self) -> "Settings":

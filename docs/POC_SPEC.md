@@ -221,8 +221,25 @@ MILESTONE ROADMAP
   - M6.2 — Final POC UI + Runtime Acceptance: COMPLETE
 - v0.2 — Product Experience: IN PROGRESS
   - v0.2.1 — Application Shell + Information Architecture: COMPLETE
-  - v0.2.2 — Grounded Ask CorpusDelta: NEXT
-  - v0.2.3 — Product Integration + Real-Report Acceptance: PLANNED
+  - v0.2.2 — Grounded Ask CorpusDelta: COMPLETE
+  - v0.2.3 — Product Integration + Real-Report Acceptance: NEXT
+
+V0.2.2 GROUNDED ASK CORPUSDELTA
+
+`POST /api/ask` provides synchronous, non-persistent grounded questions over an explicit family,
+selected READY documents, or all READY documents. A conservative deterministic router selects
+document evidence, an existing READY M4 pairwise comparison, M5 temporal lineage, or an exact M5
+numeric series. Document questions combine bounded pgvector retrieval with existing structured
+table rows; responsibility and deadline questions therefore retain their authoritative headers,
+values, report identity, and pages.
+
+The local analysis model is only a bounded explanation layer. Model-visible short citation aliases
+map back to complete CorpusDelta authority, while validation enforces citation ownership, scope,
+pair/lineage identity, exact numeric-series values, lineage boundaries, and semantic-role-aware
+handling of section identifiers and dates. Model unavailability or invalid output returns inspectable
+deterministic facts and evidence as `EVIDENCE_ONLY`; it never initiates ingestion, comparison,
+interpretation, or another write. Raw semantic evidence search remains available in the Ask
+workspace.
 
 M5 DETERMINISTIC TEMPORAL LINEAGE
 
