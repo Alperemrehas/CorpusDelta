@@ -56,6 +56,9 @@ def test_analysis_settings_defaults_and_validation() -> None:
     assert settings.analysis_context_window == 32768
     assert settings.celery_analysis_queue == "analysis"
     assert settings.analysis_worker_concurrency == 1
+    assert settings.ask_max_analysis_rows == 250
+    assert settings.ask_max_analysis_model_rows == 20
+    assert settings.ask_max_analysis_key_changes_per_metric == 5
 
 
 def test_analysis_think_level_rejects_unknown_value() -> None:

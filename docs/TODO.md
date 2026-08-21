@@ -39,3 +39,6 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
 - **ASK-HARDEN-01 — Bounded synthesis compliance.** Improve local-model compliance for concise
   document-evidence answers that currently degrade safely when the model introduces an unsupported
   aggregate count; do not weaken citation or deterministic numeric authority.
+- **ASK-HARDEN-02 — Dense analytical synthesis.** Evaluate tighter analytical context selection or
+  model-output budgeting for broad structured comparisons that currently degrade safely when the
+  local model reaches its output-token limit; deterministic projections must remain primary.

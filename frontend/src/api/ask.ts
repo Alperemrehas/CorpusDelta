@@ -31,6 +31,89 @@ export interface AskFact {
   citation_ids: string[]
 }
 
+export type AskMetricCellState =
+  | 'AUTHORITATIVE_CHANGE'
+  | 'NO_M4_NUMERIC_ITEM'
+  | 'BLANK_SOURCE'
+  | 'BLANK_TARGET'
+  | 'MISSING_ROW'
+  | 'METRIC_NOT_AVAILABLE'
+
+export interface AskAnalysisEvidenceReference {
+  evidence_id: string
+  side: string
+  document_id: string
+  page_numbers: number[]
+}
+
+export interface AskMetricCell {
+  fact_id: string
+  state: AskMetricCellState
+  normalized_row_key: string
+  metric: string
+  source_raw: unknown
+  target_raw: unknown
+  source_value: string | null
+  target_value: string | null
+  absolute_delta: string | null
+  absolute_delta_display: string | null
+  relative_percentage_change: string | null
+  relative_percentage_change_display: string | null
+  percentage_point_delta: string | null
+  percentage_point_delta_display: string | null
+  numeric_kind: string | null
+  comparison_item_id: string | null
+  evidence: AskAnalysisEvidenceReference[]
+}
+
+export interface AskAnalyticalRow {
+  normalized_key: string
+  display_label: string
+  metrics: AskMetricCell[]
+}
+
+export interface AskKeyChange {
+  fact_id: string
+  metric: string
+  normalized_row_key: string
+  display_label: string
+  absolute_delta: string
+  absolute_delta_display: string
+  comparison_item_id: string
+}
+
+export interface AskTableProjection {
+  table_item_id: string
+  source_table_id: string
+  target_table_id: string
+  dimension_labels: string[]
+  requested_metrics: string[]
+  available_metrics: string[]
+  unavailable_metrics: string[]
+  coverage: {
+    total_rows: number
+    returned_rows: number
+    omitted_rows: number
+    truncated: boolean
+    authoritative_cells: number
+    unavailable_cells: number
+    increase_counts: Record<string, number>
+    decrease_counts: Record<string, number>
+  }
+  rows: AskAnalyticalRow[]
+  key_changes: AskKeyChange[]
+}
+
+export interface AskNumericTableAnalysis {
+  kind: 'NUMERIC_TABLE_COMPARISON'
+  comparison_id: string
+  source_document_id: string
+  target_document_id: string
+  source_year: number
+  target_year: number
+  tables: AskTableProjection[]
+}
+
 export interface AskResponse {
   status: AskStatus
   answer_type: AskAnswerType
@@ -41,6 +124,7 @@ export interface AskResponse {
   supporting_evidence: AskCitation[]
   limitations: string[]
   validation: { state: 'VALIDATED' | 'MODEL_UNAVAILABLE' | 'VALIDATION_FAILED'; technical_issues: string[] }
+  analysis: AskNumericTableAnalysis | null
 }
 
 export async function askCorpusDelta(request: {

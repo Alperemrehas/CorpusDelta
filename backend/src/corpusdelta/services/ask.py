@@ -19,6 +19,7 @@ from corpusdelta.schemas.ask import (
     AskCitation,
     AskDeterministicFact,
     AskModelOutput,
+    AskNumericTableAnalysis,
     AskRequest,
     AskResolvedScope,
     AskResponse,
@@ -33,6 +34,7 @@ from corpusdelta.services.analysis_llm import (
     AnalysisMessage,
     OllamaAnalysisClient,
 )
+from corpusdelta.services.ask_analytics import AskAnalyticsService
 from corpusdelta.services.embeddings import (
     EmbeddingError,
     OllamaEmbeddingClient,
@@ -81,7 +83,20 @@ _STOP = {
     "report",
     "reports",
 }
-_CHANGE = {"change", "changed", "changes", "differ", "difference", "modified", "added", "removed"}
+_CHANGE = {
+    "change",
+    "changed",
+    "changes",
+    "compare",
+    "compared",
+    "comparing",
+    "comparison",
+    "differ",
+    "difference",
+    "modified",
+    "added",
+    "removed",
+}
 _EVOLUTION = {"evolve", "evolved", "evolution", "over", "trend", "trajectory", "across"}
 _NUMERIC = {
     "metric",
@@ -125,6 +140,7 @@ class AskAuthority:
     citations: list[AskCitation] = field(default_factory=list)
     facts: list[AskDeterministicFact] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
+    analysis: AskNumericTableAnalysis | None = None
 
 
 def question_terms(question: str) -> set[str]:
@@ -148,15 +164,17 @@ def route_question(
     # Years named in the question are the strongest routing signal.  The
     # resolved family scope may contain every edition, but that must not turn a
     # two-edition change question into a corpus-wide temporal question.
-    effective_years = report_years or selected_years
+    effective_years = (
+        report_years or selected_years or (available_years if words & _EVOLUTION else [])
+    )
     terms = question_terms(question)
     numeric_match = any(terms & question_terms(label) for label in numeric_series_labels)
-    if words & _NUMERIC and numeric_match:
+    if words & _CHANGE and len(effective_years) == 2:
+        return AskAnswerType.PAIRWISE_CHANGE
+    if len(effective_years) >= 3 and words & _NUMERIC and numeric_match:
         return AskAnswerType.NUMERIC_TEMPORAL
     if words & _EVOLUTION or len(effective_years) >= 3:
         return AskAnswerType.TEMPORAL_EVOLUTION
-    if words & _CHANGE and len(effective_years) == 2:
-        return AskAnswerType.PAIRWISE_CHANGE
     return AskAnswerType.DOCUMENT_EVIDENCE
 
 
@@ -330,6 +348,7 @@ class AskService:
                 limitations=authority.limitations
                 + ["CorpusDelta could not find bounded authority that supports an answer."],
                 validation=AskValidation(state=AskValidationState.VALIDATED),
+                analysis=authority.analysis,
             )
         return self._synthesize(request.question, authority)
 
@@ -527,7 +546,31 @@ class AskService:
                 "No READY deterministic comparison exists for the selected editions."
             )
             return
-        items = ComparisonRepository(session).all_items_with_evidence(pair.comparison_id)
+        repository = ComparisonRepository(session)
+        comparison = repository.get(pair.comparison_id)
+        if comparison is None:
+            authority.limitations.append("The selected READY comparison is unavailable.")
+            return
+        items = repository.all_items_with_evidence(pair.comparison_id)
+        analytical = AskAnalyticsService(self.settings).project(
+            session,
+            question=question,
+            comparison=comparison,
+            items=items,
+            documents=self._document_lookup,
+            source_year=pair.source_year,
+            target_year=pair.target_year,
+        )
+        if analytical is not None:
+            authority.analysis = analytical.analysis
+            authority.citations.extend(analytical.citations)
+            authority.facts.extend(analytical.facts)
+            if any(table.coverage.truncated for table in analytical.analysis.tables):
+                authority.limitations.append(
+                    "The analytical response row population is explicitly bounded; coverage "
+                    "reports the complete eligible population and omitted rows."
+                )
+            return
         selected = self._rank_items(question, items)[: self.settings.ask_max_comparison_items]
         for item in selected:
             citations = self._item_citations(item)
@@ -784,6 +827,7 @@ class AskService:
             citations=model_citations,
             facts=bounded_facts,
             limitations=authority.limitations,
+            analysis=authority.analysis,
         )
         payload = {
             "question": question,
@@ -792,6 +836,7 @@ class AskService:
             "citations": [item.model_dump(mode="json") for item in model_citations],
             "deterministic_facts": [item.model_dump(mode="json") for item in bounded_facts],
             "limitations": authority.limitations,
+            "analysis": self._model_analysis(authority.analysis),
         }
         messages = [
             AnalysisMessage(
@@ -799,7 +844,10 @@ class AskService:
                 content=(
                     "Answer only from the supplied CorpusDelta authority. Be concise. "
                     "Cite using citation_ids exactly. Never calculate numeric changes, "
-                    "invent missing details, or claim continuity across a boundary. "
+                    "invent missing details, fill blanks, or claim continuity across a boundary. "
+                    "For analytical tables, use only labeled authoritative cells and supplied "
+                    "deterministic rankings; do not derive rates, rank unlike metrics, treat a "
+                    "larger value as a better outcome, or claim unbounded completeness. "
                     "Return structured JSON."
                 ),
             ),
@@ -856,6 +904,7 @@ class AskService:
             supporting_evidence=authority.citations,
             limitations=list(dict.fromkeys(authority.limitations + output.limitations)),
             validation=AskValidation(state=AskValidationState.VALIDATED, technical_issues=issues),
+            analysis=authority.analysis,
         )
 
     @staticmethod
@@ -880,4 +929,19 @@ class AskService:
                 )
             ),
             validation=AskValidation(state=state, technical_issues=issues),
+            analysis=authority.analysis,
         )
+
+    def _model_analysis(self, analysis: AskNumericTableAnalysis | None) -> dict[str, Any] | None:
+        if analysis is None:
+            return None
+        remaining = self.settings.ask_max_analysis_model_rows
+        payload = analysis.model_dump(mode="json")
+        tables: list[dict[str, Any]] = []
+        for table, table_payload in zip(analysis.tables, payload["tables"], strict=True):
+            selected_rows = table.rows[:remaining]
+            remaining -= len(selected_rows)
+            table_payload["rows"] = [row.model_dump(mode="json") for row in selected_rows]
+            tables.append(table_payload)
+        payload["tables"] = tables
+        return payload

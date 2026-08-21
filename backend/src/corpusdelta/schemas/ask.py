@@ -30,6 +30,19 @@ class AskValidationState(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
 
 
+class AskAnalysisKind(StrEnum):
+    NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
+
+
+class AskMetricCellState(StrEnum):
+    AUTHORITATIVE_CHANGE = "AUTHORITATIVE_CHANGE"
+    NO_M4_NUMERIC_ITEM = "NO_M4_NUMERIC_ITEM"
+    BLANK_SOURCE = "BLANK_SOURCE"
+    BLANK_TARGET = "BLANK_TARGET"
+    MISSING_ROW = "MISSING_ROW"
+    METRIC_NOT_AVAILABLE = "METRIC_NOT_AVAILABLE"
+
+
 class AskScope(BaseModel):
     mode: AskScopeMode = AskScopeMode.FAMILY
     family_key: str | None = None
@@ -98,6 +111,83 @@ class AskValidation(BaseModel):
     technical_issues: list[str] = Field(default_factory=list)
 
 
+class AskAnalysisEvidenceReference(BaseModel):
+    evidence_id: uuid.UUID
+    side: str
+    document_id: uuid.UUID
+    page_numbers: list[int] = Field(default_factory=list)
+
+
+class AskMetricCell(BaseModel):
+    fact_id: str
+    state: AskMetricCellState
+    normalized_row_key: str
+    metric: str
+    source_raw: Any = None
+    target_raw: Any = None
+    source_value: str | None = None
+    target_value: str | None = None
+    absolute_delta: str | None = None
+    absolute_delta_display: str | None = None
+    relative_percentage_change: str | None = None
+    relative_percentage_change_display: str | None = None
+    percentage_point_delta: str | None = None
+    percentage_point_delta_display: str | None = None
+    numeric_kind: str | None = None
+    comparison_item_id: uuid.UUID | None = None
+    evidence: list[AskAnalysisEvidenceReference] = Field(default_factory=list)
+
+
+class AskAnalyticalRow(BaseModel):
+    normalized_key: str
+    display_label: str
+    metrics: list[AskMetricCell]
+
+
+class AskKeyChange(BaseModel):
+    fact_id: str
+    metric: str
+    normalized_row_key: str
+    display_label: str
+    absolute_delta: str
+    absolute_delta_display: str
+    comparison_item_id: uuid.UUID
+
+
+class AskAnalysisCoverage(BaseModel):
+    total_rows: int
+    returned_rows: int
+    omitted_rows: int
+    truncated: bool
+    authoritative_cells: int
+    unavailable_cells: int
+    increase_counts: dict[str, int] = Field(default_factory=dict)
+    decrease_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class AskTableProjection(BaseModel):
+    table_item_id: uuid.UUID
+    source_table_id: uuid.UUID
+    target_table_id: uuid.UUID
+    dimension_labels: list[str]
+    requested_metrics: list[str]
+    available_metrics: list[str]
+    unavailable_metrics: list[str]
+    coverage: AskAnalysisCoverage
+    rows: list[AskAnalyticalRow]
+    key_changes: list[AskKeyChange]
+
+
+class AskNumericTableAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.NUMERIC_TABLE_COMPARISON
+    comparison_id: uuid.UUID
+    source_document_id: uuid.UUID
+    target_document_id: uuid.UUID
+    source_year: int
+    target_year: int
+    tables: list[AskTableProjection]
+
+
 class AskResponse(BaseModel):
     status: AskStatus
     answer_type: AskAnswerType
@@ -108,3 +198,4 @@ class AskResponse(BaseModel):
     supporting_evidence: list[AskCitation]
     limitations: list[str]
     validation: AskValidation
+    analysis: AskNumericTableAnalysis | None = None

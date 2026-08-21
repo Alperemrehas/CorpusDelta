@@ -10,6 +10,7 @@ from corpusdelta.schemas.ask import (
     AskCitation,
     AskDeterministicFact,
     AskModelOutput,
+    AskNumericTableAnalysis,
     AskRequest,
     AskResolvedScope,
     AskScope,
@@ -331,6 +332,41 @@ def test_model_unavailable_degrades_to_evidence_only() -> None:
     assert response.status == "EVIDENCE_ONLY"
     assert response.validation.state == AskValidationState.MODEL_UNAVAILABLE
     assert response.supporting_evidence
+
+
+def test_analytical_projection_survives_model_unavailability() -> None:
+    class UnavailableClient:
+        def __enter__(self) -> "UnavailableClient":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def resolve_model(self) -> None:
+            raise AnalysisModelUnavailableError("model unavailable")
+
+    analysis = AskNumericTableAnalysis(
+        comparison_id=uuid.UUID(int=10),
+        source_document_id=uuid.UUID(int=1),
+        target_document_id=uuid.UUID(int=2),
+        source_year=2025,
+        target_year=2026,
+        tables=[],
+    )
+    authority = AskAuthority(
+        answer_type=AskAnswerType.PAIRWISE_CHANGE,
+        scope=scope(years=[2025, 2026]),
+        citations=[citation(comparison_id=uuid.UUID(int=10), year=2025)],
+        analysis=analysis,
+    )
+
+    response = AskService(
+        Settings(),
+        analysis_client_factory=lambda _settings: UnavailableClient(),  # type: ignore[arg-type]
+    )._synthesize("What changed?", authority)
+
+    assert response.status == AskStatus.EVIDENCE_ONLY
+    assert response.analysis == analysis
 
 
 def test_validation_failure_degrades_to_evidence_only() -> None:

@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     ask_max_temporal_lineages: int = Field(default=12, gt=0, le=50)
     ask_max_output_tokens: int = Field(default=4096, gt=0)
     ask_max_context_characters: int = Field(default=60_000, gt=0)
+    ask_max_analysis_rows: int = Field(default=250, gt=0, le=2000)
+    ask_max_analysis_model_rows: int = Field(default=20, gt=0, le=100)
+    ask_max_analysis_key_changes_per_metric: int = Field(default=5, gt=0, le=25)
 
     @model_validator(mode="after")
     def validate_embedding_configuration(self) -> "Settings":
