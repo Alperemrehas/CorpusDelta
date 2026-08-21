@@ -38,6 +38,20 @@ class ComparisonRepository:
             )
         )
 
+    def exists_for_pair(self, source_document_id: uuid.UUID, target_document_id: uuid.UUID) -> bool:
+        return (
+            self.session.scalar(
+                select(Comparison.id)
+                .where(
+                    Comparison.source_document_id == source_document_id,
+                    Comparison.target_document_id == target_document_id,
+                    Comparison.comparison_type == "TEMPORAL",
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
     def list_comparisons(
         self,
         *,
@@ -120,6 +134,17 @@ class ComparisonRepository:
             or 0
         )
         return items, total
+
+    def all_items_with_evidence(self, comparison_id: uuid.UUID) -> list[ComparisonItem]:
+        """Load the complete deterministic M4 authority for downstream analysis."""
+        return list(
+            self.session.scalars(
+                select(ComparisonItem)
+                .where(ComparisonItem.comparison_id == comparison_id)
+                .options(selectinload(ComparisonItem.evidence))
+                .order_by(ComparisonItem.ordinal, ComparisonItem.id)
+            )
+        )
 
     def add_all(self, items: Sequence[ComparisonItem]) -> None:
         self.session.add_all(items)

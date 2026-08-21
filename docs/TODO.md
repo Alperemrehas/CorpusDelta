@@ -18,3 +18,18 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
   and dense packets and additional supported local models.
 - **M4B-HARDEN-06 — Fresh v4/packet-v2 full Level 2 acceptance.** The fresh strict v4/v2 run failed
   during Level 1 before synthesis; complete full Level 2 real-model acceptance after the POC.
+
+## M5 Post-POC Hardening
+
+- **M5-HARDEN-01 — Same-year edition revisions.** Define explicit revision/version semantics for
+  multiple READY documents in the same family and year. M5.1 fails closed until that policy exists.
+- **M5-HARDEN-02 — Semantic lineage recovery.** Evaluate bounded semantic/fuzzy recovery across
+  deterministic lineage breaks without weakening exact M5 authority.
+- **M5-HARDEN-03 — Unchanged numeric intervals.** Add deterministic authority for unchanged
+  intermediate measurements that current M4 NUMERIC items do not persist.
+- **M5-HARDEN-04 — Structural renames and splits.** Define row/column rename and table split/merge
+  lineage semantics beyond the exact-identity POC baseline.
+- **M5-HARDEN-05 — Optional temporal cache.** Evaluate persisted M5 results only if measured
+  recomputation cost or product requirements justify caching the deterministic output.
+- **M5-HARDEN-06 — Multi-report interpretation.** Add evidence-grounded AI interpretation of
+  deterministic multi-edition results only as a post-POC layer; it must not become temporal authority.
