@@ -212,7 +212,8 @@ MILESTONE ROADMAP
 - M3 — Embeddings & Retrieval: COMPLETE
 - M4 — Deterministic Temporal Comparison: COMPLETE
 - M4B — Evidence-Grounded AI Interpretation: COMPLETE FOR POC
-- M5 — Multi-Report Temporal Analysis: NEXT
+- M5 — Multi-Report Temporal Analysis: IN PROGRESS
+  - M5.1 — Family Timeline + Adjacent Comparison Plan: COMPLETE
 - M6 — Cumulative Event/Corpus Evolution and Final POC UI
 
 M4B POC ACCEPTANCE

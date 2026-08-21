@@ -38,6 +38,20 @@ class ComparisonRepository:
             )
         )
 
+    def exists_for_pair(self, source_document_id: uuid.UUID, target_document_id: uuid.UUID) -> bool:
+        return (
+            self.session.scalar(
+                select(Comparison.id)
+                .where(
+                    Comparison.source_document_id == source_document_id,
+                    Comparison.target_document_id == target_document_id,
+                    Comparison.comparison_type == "TEMPORAL",
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
     def list_comparisons(
         self,
         *,

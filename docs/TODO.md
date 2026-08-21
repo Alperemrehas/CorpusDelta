@@ -18,3 +18,8 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
   and dense packets and additional supported local models.
 - **M4B-HARDEN-06 — Fresh v4/packet-v2 full Level 2 acceptance.** The fresh strict v4/v2 run failed
   during Level 1 before synthesis; complete full Level 2 real-model acceptance after the POC.
+
+## M5 Post-POC Hardening
+
+- **M5-HARDEN-01 — Same-year edition revisions.** Define explicit revision/version semantics for
+  multiple READY documents in the same family and year. M5.1 fails closed until that policy exists.
