@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7
+
 FROM ghcr.io/astral-sh/uv:0.11.32 AS uv
 
 FROM python:3.12.11-slim AS base
@@ -8,28 +10,37 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY --from=uv /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY src ./src
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
 
 FROM base AS development
-RUN uv sync --frozen
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen
 CMD ["uv", "run", "uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 FROM base AS worker
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
         libgl1 \
         libglib2.0-0 \
-        libxcb1 \
-    && rm -rf /var/lib/apt/lists/*
-RUN uv sync --frozen --extra ingestion --no-dev
+        libxcb1
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --extra ingestion --no-dev
 
 FROM worker AS worker-development
-RUN uv sync --frozen --extra ingestion
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --extra ingestion
 CMD ["uv", "run", "--extra", "ingestion", "celery", "-A", "corpusdelta.worker.celery_app:celery_app", "worker", "--loglevel=INFO"]
+
+FROM base AS analysis-worker-development
+CMD ["uv", "run", "--no-dev", "celery", "-A", "corpusdelta.worker.analysis_celery_app:celery_app", "worker", "--loglevel=INFO", "--queues=analysis", "--concurrency=1"]
 
 FROM base AS production
 CMD ["uvicorn", "corpusdelta.main:app", "--host", "0.0.0.0", "--port", "8000"]

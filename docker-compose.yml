@@ -150,16 +150,15 @@ services:
   analysis-worker:
     build:
       context: ./backend
-      target: worker-development
+      target: analysis-worker-development
     command:
       [
         "uv",
         "run",
-        "--extra",
-        "ingestion",
+        "--no-dev",
         "celery",
         "-A",
-        "corpusdelta.worker.celery_app:celery_app",
+        "corpusdelta.worker.analysis_celery_app:celery_app",
         "worker",
         "--loglevel=INFO",
         "--queues=${CELERY_ANALYSIS_QUEUE:-analysis}",
