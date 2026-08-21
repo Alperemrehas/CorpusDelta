@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { getComparisonItems, type ComparisonItem } from '../api/comparisons'
 import type { DocumentSummary } from '../api/documents'
 import {
   getFamilyTemporalAnalysis,
@@ -71,18 +72,37 @@ function NumericChart({ series }: { series: NumericTemporalSeries }) {
   )
 }
 
-export function FamilyEvolution({ documents }: { documents: DocumentSummary[] }) {
+type LineageFilter = 'ALL' | 'MODIFIED_ACROSS_EDITIONS' | 'CONTINUED' | 'ADDED' | 'REMOVED' | 'REVIEW'
+
+function itemLabel(item: ComparisonItem | undefined, kind: string): string {
+  if (!item) return `${readable(kind)} lineage`
+  const result = item.result
+  for (const key of ['target_heading', 'source_heading', 'heading', 'target_caption', 'source_caption', 'caption', 'title']) {
+    if (typeof result[key] === 'string' && result[key]) return result[key]
+  }
+  for (const evidence of item.evidence) {
+    for (const key of ['heading', 'caption', 'section_path']) {
+      if (typeof evidence.snapshot[key] === 'string' && evidence.snapshot[key]) return String(evidence.snapshot[key])
+    }
+  }
+  return `${readable(kind)} lineage`
+}
+
+export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { documents: DocumentSummary[]; initialFamily?: string; onFamilyChange?: (family: string) => void }) {
   const families = useMemo(() => Array.from(new Set(documents.filter((document) => document.status === 'READY').map((document) => document.family_key))).sort((left, right) => {
-    if (left === 'm5_poc_demo') return -1
-    if (right === 'm5_poc_demo') return 1
+    if (left === 'cwix_recommendations') return -1
+    if (right === 'cwix_recommendations') return 1
     return left.localeCompare(right)
   }), [documents])
-  const [family, setFamily] = useState('')
+  const [family, setFamily] = useState(initialFamily ?? '')
   const [analysis, setAnalysis] = useState<FamilyTemporalAnalysis | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [seriesId, setSeriesId] = useState('')
   const [authority, setAuthority] = useState<TemporalAuthorityReference | null>(null)
+  const [filter, setFilter] = useState<LineageFilter>('ALL')
+  const [itemLookup, setItemLookup] = useState<Record<string, ComparisonItem>>({})
+  const [visibleGroups, setVisibleGroups] = useState(8)
 
   useEffect(() => {
     if (!families.length) {
@@ -91,6 +111,8 @@ export function FamilyEvolution({ documents }: { documents: DocumentSummary[] })
     }
     if (!family || !families.includes(family)) setFamily(families[0])
   }, [families, family])
+
+  useEffect(() => { if (initialFamily && families.includes(initialFamily) && initialFamily !== family) setFamily(initialFamily) }, [initialFamily, families, family])
 
   useEffect(() => {
     if (!family) {
@@ -103,13 +125,16 @@ export function FamilyEvolution({ documents }: { documents: DocumentSummary[] })
       .then((result) => {
         setAnalysis(result)
         setSeriesId(result.lineage.numeric_series[0]?.series_id ?? '')
+        onFamilyChange?.(family)
+        const ids = result.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => pair.comparison_id!)
+        void Promise.all(ids.map((id) => getComparisonItems(id))).then((lists) => setItemLookup(Object.fromEntries(lists.flat().map((item) => [item.id, item])))).catch(() => setItemLookup({}))
       })
       .catch((reason) => {
         setAnalysis(null)
         setError(reason instanceof Error ? reason.message : 'Temporal analysis is unavailable')
       })
       .finally(() => setLoading(false))
-  }, [family])
+  }, [family, onFamilyChange])
 
   const selectedSeries = analysis?.lineage.numeric_series.find((series) => series.series_id === seriesId) ?? analysis?.lineage.numeric_series[0]
   const modifications = analysis?.lineage.structural_lineages.reduce((count, lineage) => count + lineage.events.filter((event) => event.event_type === 'MODIFIED_ACROSS_EDITIONS').length, 0) ?? 0
@@ -120,6 +145,16 @@ export function FamilyEvolution({ documents }: { documents: DocumentSummary[] })
     ['Modifications', modifications],
     ['Breaks', analysis.lineage.breaks.length],
   ] : []
+  const filteredLineages = analysis?.lineage.structural_lineages.filter((lineage) => {
+    if (filter === 'ALL') return true
+    if (filter === 'REVIEW') return lineage.events.some((event) => event.event_type === 'LINEAGE_BREAK')
+    return lineage.events.some((event) => event.event_type === filter)
+  }) ?? []
+  const groupedLineages = Array.from(filteredLineages.reduce((groups, lineage) => {
+    const reference = lineage.points[0]?.authority.comparison_item_id ?? lineage.events.find((event) => event.authority)?.authority?.comparison_item_id
+    const label = itemLabel(reference ? itemLookup[reference] : undefined, lineage.kind)
+    const values = groups.get(label) ?? []; values.push(lineage); groups.set(label, values); return groups
+  }, new Map<string, typeof filteredLineages>())).sort(([left], [right]) => left.localeCompare(right))
 
   return (
     <section className="mt-12 rounded-3xl border border-cyan-900/60 bg-slate-900/75 p-6 shadow-2xl shadow-cyan-950/20 sm:p-8">
@@ -188,17 +223,9 @@ export function FamilyEvolution({ documents }: { documents: DocumentSummary[] })
           </div>
 
           <div>
-            <h3 className="text-lg font-semibold text-white">Structural evolution</h3>
+            <div className="flex flex-wrap items-end justify-between gap-4"><div><h3 className="text-lg font-semibold text-white">Structural evolution</h3><p className="mt-1 text-sm text-slate-400">Grouped by the closest deterministic section or table label.</p></div><div className="flex flex-wrap gap-2">{([['ALL', 'All'], ['MODIFIED_ACROSS_EDITIONS', 'Modified'], ['CONTINUED', 'Continued'], ['ADDED', 'Added'], ['REMOVED', 'Removed'], ['REVIEW', 'Requires review']] as const).map(([value, label]) => <button className={`rounded-full border px-3 py-1 text-xs ${filter === value ? 'border-cyan-500 bg-cyan-950 text-cyan-200' : 'border-slate-700 text-slate-400'}`} key={value} onClick={() => { setFilter(value); setVisibleGroups(8) }}>{label}</button>)}</div></div>
             {analysis.lineage.structural_lineages.length === 0 ? <p className="mt-3 text-sm text-slate-400">No deterministic structural lineages are available.</p> : (
-              <div className="mt-4 grid gap-3 md:grid-cols-2">
-                {analysis.lineage.structural_lineages.map((lineage) => (
-                  <article className="rounded-xl border border-slate-800 bg-slate-950/45 p-5" key={lineage.lineage_id}>
-                    <div className="flex items-center justify-between gap-3"><span className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-300">{lineage.kind}</span><span className="text-xs text-slate-500">{lineage.points.map((point) => point.year).join(' → ')}</span></div>
-                    <div className="mt-4 flex flex-wrap gap-2">{lineage.events.map((event, index) => <button className={`rounded-full border px-2.5 py-1 text-[11px] ${eventClasses(event.event_type)} disabled:cursor-default`} disabled={!event.authority} key={`${event.year}-${event.event_type}-${index}`} onClick={() => event.authority && setAuthority(event.authority)} title={event.authority ? 'Inspect evidence' : undefined}>{event.year} · {readable(event.event_type)}</button>)}</div>
-                    <details className="mt-4 text-xs text-slate-500"><summary className="cursor-pointer text-slate-400">Entity progression</summary><div className="mt-2 grid gap-2">{lineage.points.map((point) => <button className="break-all text-left hover:text-cyan-300" key={`${point.year}-${point.entity_id}`} onClick={() => setAuthority(point.authority)}>{point.year} · {point.entity_id}</button>)}</div></details>
-                  </article>
-                ))}
-              </div>
+              <div className="mt-4 grid gap-3">{groupedLineages.slice(0, visibleGroups).map(([label, lineages]) => <details className="rounded-xl border border-slate-800 bg-slate-950/45 p-5" key={label}><summary className="cursor-pointer"><span className="font-medium text-white">{label}</span><span className="ml-3 text-xs text-slate-500">{lineages.length} lineage{lineages.length === 1 ? '' : 's'}</span></summary><div className="mt-4 grid gap-3 md:grid-cols-2">{lineages.map((lineage) => <article className="rounded-lg border border-slate-800 bg-slate-950 p-4" key={lineage.lineage_id}><div className="flex items-center justify-between gap-3"><span className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-300">{lineage.kind}</span><span className="text-xs text-slate-500">{lineage.points.map((point) => point.year).join(' → ')}</span></div><div className="mt-3 flex flex-wrap gap-2">{lineage.events.map((event, index) => <button className={`rounded-full border px-2.5 py-1 text-[11px] ${eventClasses(event.event_type)} disabled:cursor-default`} disabled={!event.authority} key={`${event.year}-${event.event_type}-${index}`} onClick={() => event.authority && setAuthority(event.authority)}>{event.year} · {readable(event.event_type)}</button>)}</div><details className="mt-3 text-xs text-slate-500"><summary className="cursor-pointer text-slate-400">Entity progression and technical identity</summary><div className="mt-2 grid gap-2">{lineage.points.map((point) => <button className="break-all text-left hover:text-cyan-300" key={`${point.year}-${point.entity_id}`} onClick={() => setAuthority(point.authority)}>{point.year} · {point.entity_id}</button>)}<p className="break-all">Lineage · {lineage.lineage_id}</p></div></details></article>)}</div></details>)}{visibleGroups < groupedLineages.length && <button className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300" onClick={() => setVisibleGroups((value) => value + 8)}>Show more groups ({groupedLineages.length - visibleGroups} remaining)</button>}{groupedLineages.length === 0 && <p className="text-sm text-slate-400">No lineages match this filter.</p>}</div>
             )}
           </div>
 
@@ -213,7 +240,7 @@ export function FamilyEvolution({ documents }: { documents: DocumentSummary[] })
             )}
           </div>
 
-          {analysis.lineage.breaks.length > 0 && <div><h3 className="text-lg font-semibold text-white">Lineage boundaries</h3><div className="mt-3 grid gap-2">{analysis.lineage.breaks.map((value, index) => <button className="rounded-xl border border-amber-800 bg-amber-950/20 p-4 text-left text-sm text-amber-100" key={`${value.source_year}-${value.target_year}-${index}`} onClick={() => value.authority && setAuthority(value.authority)}>{value.source_year} → {value.target_year} · {readable(value.reason)}</button>)}</div></div>}
+          {analysis.lineage.breaks.length > 0 && <details className="rounded-2xl border border-amber-900/70 bg-amber-950/15 p-5"><summary className="cursor-pointer text-lg font-semibold text-amber-100">{analysis.lineage.breaks.length} items require review</summary><p className="mt-2 text-sm text-slate-400">These deterministic boundaries are not treated as continuous lineage.</p><div className="mt-4 grid gap-2">{analysis.lineage.breaks.map((value, index) => <button className="rounded-xl border border-amber-800 bg-slate-950/40 p-4 text-left text-sm text-amber-100" key={`${value.source_year}-${value.target_year}-${index}`} onClick={() => value.authority && setAuthority(value.authority)}>{value.source_year} → {value.target_year} · {readable(value.reason)}</button>)}</div></details>}
 
           <div><h3 className="text-lg font-semibold text-white">Optional validated AI interpretation</h3><p className="mt-1 text-sm text-slate-400">Pairwise stored interpretations are supplementary and never block deterministic family evolution.</p><div className="mt-4 grid gap-3 md:grid-cols-2">{analysis.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => <PairInterpretationStatus comparisonId={pair.comparison_id!} years={`${pair.source_year} → ${pair.target_year}`} key={pair.comparison_id} />)}{!analysis.timeline.pairs.some((pair) => pair.comparison_state === 'READY' && pair.comparison_id) && <p className="text-sm text-slate-400">No READY pairwise comparisons are available.</p>}</div></div>
         </div>

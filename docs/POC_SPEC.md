@@ -219,6 +219,10 @@ MILESTONE ROADMAP
 - M6 — Cumulative Event/Corpus Evolution and Final POC UI: COMPLETE FOR POC
   - M6.1 — Deterministic Family Evolution Integration: COMPLETE
   - M6.2 — Final POC UI + Runtime Acceptance: COMPLETE
+- v0.2 — Product Experience: IN PROGRESS
+  - v0.2.1 — Application Shell + Information Architecture: COMPLETE
+  - v0.2.2 — Grounded Ask CorpusDelta: NEXT
+  - v0.2.3 — Product Integration + Real-Report Acceptance: PLANNED
 
 M5 DETERMINISTIC TEMPORAL LINEAGE
 
