@@ -132,6 +132,21 @@ def _predicate_operator(tokens: list[str]) -> AskPredicateOperator | None:
     return None
 
 
+def _leading_operator(tokens: list[str]) -> AskPredicateOperator | None:
+    connectors = {"and", "while", "but", "also", "either", "or"}
+    start = max(
+        (index + 1 for index, token in enumerate(tokens) if token in connectors),
+        default=0,
+    )
+    return _predicate_operator(tokens[start:])
+
+
+def _trailing_operator(tokens: list[str]) -> AskPredicateOperator | None:
+    connectors = {"and", "while", "but", "either", "or"}
+    end = next((index for index, token in enumerate(tokens) if token in connectors), len(tokens))
+    return _predicate_operator(tokens[:end])
+
+
 def _parse_predicate_groups(question: str, metrics: list[str]) -> ParsedPredicates:
     question_tokens = _tokens(question)
     intent = bool(set(question_tokens) & _DIRECTION_WORDS)
@@ -146,50 +161,56 @@ def _parse_predicate_groups(question: str, metrics: list[str]) -> ParsedPredicat
     occurrences.sort(key=lambda value: (value[0], value[2]))
     if not occurrences:
         return ParsedPredicates(intent=True, supported=False, groups=[])
+    if any(
+        question_tokens[index] == "not"
+        and any(token in _DIRECTION_WORDS for token in question_tokens[index + 1 : index + 3])
+        for index in range(len(question_tokens))
+    ):
+        return ParsedPredicates(intent=True, supported=False, groups=[])
 
-    predicates: list[AskAnalyticalPredicate] = []
-    for index, (_position, end, metric) in enumerate(occurrences):
-        next_position = (
-            occurrences[index + 1][0] if index + 1 < len(occurrences) else len(question_tokens)
-        )
-        operator = _predicate_operator(question_tokens[end:next_position])
-        if operator is None and index + 1 < len(occurrences):
-            connector = set(question_tokens[end:next_position])
-            if "or" in connector:
-                chain_end = occurrences[index + 1][1]
-                after_chain = (
-                    occurrences[index + 2][0]
-                    if index + 2 < len(occurrences)
-                    else len(question_tokens)
-                )
-                operator = _predicate_operator(question_tokens[chain_end:after_chain])
-        if operator is None:
-            return ParsedPredicates(intent=True, supported=False, groups=[])
-        predicate_tokens = question_tokens[max(0, end - len(_tokens(metric)) - 1) : next_position]
-        if any(
-            predicate_tokens[position] == "not"
-            and position + 1 < len(predicate_tokens)
-            and predicate_tokens[position + 1] in _DIRECTION_WORDS
-            for position in range(len(predicate_tokens))
-        ):
-            return ParsedPredicates(intent=True, supported=False, groups=[])
-        predicates.append(AskAnalyticalPredicate(metric=metric, operator=operator))
-
-    groups: list[list[AskAnalyticalPredicate]] = [[predicates[0]]]
-    for index, predicate in enumerate(predicates[1:], start=1):
+    group_indexes: list[list[int]] = [[0]]
+    for index in range(1, len(occurrences)):
         previous_end = occurrences[index - 1][1]
         position = occurrences[index][0]
         connector = set(question_tokens[previous_end:position])
-        if "or" in connector and not ({"and", "while"} & connector):
-            groups[-1].append(predicate)
-        elif {"and", "while"} & connector:
-            groups.append([predicate])
+        if "or" in connector and not ({"and", "while", "but"} & connector):
+            group_indexes[-1].append(index)
+        elif {"and", "while", "but"} & connector:
+            group_indexes.append([index])
         else:
             return ParsedPredicates(intent=True, supported=False, groups=[])
+
+    operators: list[AskPredicateOperator | None] = []
+    for index, (position, end, _metric) in enumerate(occurrences):
+        previous_end = occurrences[index - 1][1] if index else 0
+        next_position = (
+            occurrences[index + 1][0] if index + 1 < len(occurrences) else len(question_tokens)
+        )
+        leading = _leading_operator(question_tokens[previous_end:position])
+        trailing = _trailing_operator(question_tokens[end:next_position])
+        if leading is not None and trailing is not None and leading != trailing:
+            return ParsedPredicates(intent=True, supported=False, groups=[])
+        operators.append(leading or trailing)
+
+    groups: list[AskAnalyticalPredicateGroup] = []
+    for indexes in group_indexes:
+        group_operators = {operators[index] for index in indexes if operators[index] is not None}
+        if len(group_operators) != 1:
+            return ParsedPredicates(intent=True, supported=False, groups=[])
+        shared_operator = group_operators.pop()
+        assert shared_operator is not None
+        groups.append(
+            AskAnalyticalPredicateGroup(
+                alternatives=[
+                    AskAnalyticalPredicate(metric=occurrences[index][2], operator=shared_operator)
+                    for index in indexes
+                ]
+            )
+        )
     return ParsedPredicates(
         intent=True,
         supported=True,
-        groups=[AskAnalyticalPredicateGroup(alternatives=group) for group in groups],
+        groups=groups,
     )
 
 

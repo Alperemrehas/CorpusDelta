@@ -2,6 +2,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from corpusdelta.core.config import Settings
 from corpusdelta.models.comparison import Comparison, ComparisonEvidence, ComparisonItem
 from corpusdelta.models.document import DocumentTable
@@ -298,6 +300,84 @@ def test_shared_suffix_or_predicate_preserves_and_or_structure() -> None:
         [("Metric A", "INCREASED")],
         [("Metric B", "INCREASED"), ("Metric C", "INCREASED")],
     ]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        (
+            "Metric A increased while Metric B increased.",
+            [[("Metric A", "INCREASED")], [("Metric B", "INCREASED")]],
+        ),
+        (
+            "higher Metric A while higher Metric B.",
+            [[("Metric A", "INCREASED")], [("Metric B", "INCREASED")]],
+        ),
+        (
+            "higher Metric A but also higher Metric B or Metric C.",
+            [
+                [("Metric A", "INCREASED")],
+                [("Metric B", "INCREASED"), ("Metric C", "INCREASED")],
+            ],
+        ),
+        (
+            "lower Metric A while lower Metric B or Metric C.",
+            [
+                [("Metric A", "DECREASED")],
+                [("Metric B", "DECREASED"), ("Metric C", "DECREASED")],
+            ],
+        ),
+    ],
+)
+def test_leading_and_trailing_directions_compile_to_bounded_groups(
+    question: str, expected: list[list[tuple[str, str]]]
+) -> None:
+    parsed = _parse_predicate_groups(question, ["Metric A", "Metric B", "Metric C"])
+
+    assert parsed.intent is True
+    assert parsed.supported is True
+    assert [
+        [(predicate.metric, predicate.operator) for predicate in group.alternatives]
+        for group in parsed.groups
+    ] == expected
+
+
+def test_shared_leading_or_predicate_preserves_missing_authority_semantics() -> None:
+    parsed = _parse_predicate_groups(
+        "higher Metric A but also higher Metric B or Metric C.",
+        ["Metric A", "Metric B", "Metric C"],
+    )
+    service = AskAnalyticsService(Settings())
+    missing_alternatives = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.BLANK_SOURCE, None),
+        metric_c=(AskMetricCellState.METRIC_NOT_AVAILABLE, None),
+    )
+    second_matches = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.AUTHORITATIVE_CHANGE, "2"),
+        metric_c=(AskMetricCellState.NO_M4_NUMERIC_ITEM, None),
+    )
+    third_matches = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.MISSING_ROW, None),
+        metric_c=(AskMetricCellState.AUTHORITATIVE_CHANGE, "1"),
+    )
+
+    assert service._matches_predicates(missing_alternatives, parsed.groups) is False
+    assert service._matches_predicates(second_matches, parsed.groups) is True
+    assert service._matches_predicates(third_matches, parsed.groups) is True
+
+
+def test_no_predicate_intent_remains_a_broad_comparison() -> None:
+    parsed = _parse_predicate_groups(
+        "Compare Metric A, Metric B, and Metric C.",
+        ["Metric A", "Metric B", "Metric C"],
+    )
+
+    assert parsed.intent is False
+    assert parsed.supported is True
+    assert parsed.groups == []
 
 
 def test_shared_suffix_predicate_requires_authority_in_each_and_group() -> None:
