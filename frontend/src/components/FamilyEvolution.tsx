@@ -109,10 +109,16 @@ export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { 
       setFamily('')
       return
     }
-    if (!family || !families.includes(family)) setFamily(families[0])
-  }, [families, family])
+    if (!family || !families.includes(family)) {
+      const fallback = families[0]
+      setFamily(fallback)
+      if (!initialFamily) onFamilyChange?.(fallback)
+    }
+  }, [families, family, initialFamily, onFamilyChange])
 
-  useEffect(() => { if (initialFamily && families.includes(initialFamily) && initialFamily !== family) setFamily(initialFamily) }, [initialFamily, families, family])
+  useEffect(() => {
+    if (initialFamily && families.includes(initialFamily)) setFamily(initialFamily)
+  }, [initialFamily, families])
 
   useEffect(() => {
     if (!family) {
@@ -121,20 +127,25 @@ export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { 
     }
     setLoading(true)
     setError(null)
+    let active = true
     void getFamilyTemporalAnalysis(family)
       .then((result) => {
+        if (!active) return
         setAnalysis(result)
         setSeriesId(result.lineage.numeric_series[0]?.series_id ?? '')
-        onFamilyChange?.(family)
         const ids = result.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => pair.comparison_id!)
-        void Promise.all(ids.map((id) => getComparisonItems(id))).then((lists) => setItemLookup(Object.fromEntries(lists.flat().map((item) => [item.id, item])))).catch(() => setItemLookup({}))
+        void Promise.all(ids.map((id) => getComparisonItems(id))).then((lists) => {
+          if (active) setItemLookup(Object.fromEntries(lists.flat().map((item) => [item.id, item])))
+        }).catch(() => { if (active) setItemLookup({}) })
       })
       .catch((reason) => {
+        if (!active) return
         setAnalysis(null)
         setError(reason instanceof Error ? reason.message : 'Temporal analysis is unavailable')
       })
-      .finally(() => setLoading(false))
-  }, [family, onFamilyChange])
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [family])
 
   const selectedSeries = analysis?.lineage.numeric_series.find((series) => series.series_id === seriesId) ?? analysis?.lineage.numeric_series[0]
   const modifications = analysis?.lineage.structural_lineages.reduce((count, lineage) => count + lineage.events.filter((event) => event.event_type === 'MODIFIED_ACROSS_EDITIONS').length, 0) ?? 0
@@ -166,7 +177,7 @@ export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { 
         </div>
         <label className="grid min-w-64 gap-2 text-xs uppercase tracking-wide text-slate-400">
           Document family
-          <select className="field normal-case tracking-normal" value={family} onChange={(event) => setFamily(event.target.value)}>
+          <select className="field normal-case tracking-normal" value={family} onChange={(event) => { const selected = event.target.value; setFamily(selected); onFamilyChange?.(selected) }}>
             {!families.length && <option value="">No READY families</option>}
             {families.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>

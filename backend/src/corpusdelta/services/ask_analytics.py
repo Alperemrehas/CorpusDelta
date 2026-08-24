@@ -35,6 +35,7 @@ from corpusdelta.services.temporal import normalized_text, parse_numeric
 _WORDS = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 _INCREASE_WORDS = {"increase", "increased", "higher", "more", "grew", "rose"}
 _DECREASE_WORDS = {"decrease", "decreased", "fewer", "lower", "fell", "dropped"}
+_DIRECTION_WORDS = _INCREASE_WORDS | _DECREASE_WORDS
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,13 @@ class AskAnalyticalProjectionResult:
     analysis: AskNumericTableAnalysis
     citations: list[AskCitation]
     facts: list[AskDeterministicFact]
+
+
+@dataclass(frozen=True)
+class ParsedPredicates:
+    intent: bool
+    supported: bool
+    groups: list[AskAnalyticalPredicateGroup]
 
 
 def _tokens(value: str) -> list[str]:
@@ -113,60 +121,76 @@ def _requested_metrics(question: str, headers: list[str]) -> list[str]:
     ]
 
 
-def _parse_predicate_groups(question: str, metrics: list[str]) -> list[AskAnalyticalPredicateGroup]:
+def _predicate_operator(tokens: list[str]) -> AskPredicateOperator | None:
+    directions = [token for token in tokens if token in _DIRECTION_WORDS]
+    if len(set(directions) & _INCREASE_WORDS) and len(set(directions) & _DECREASE_WORDS):
+        return None
+    if any(token in _INCREASE_WORDS for token in directions):
+        return AskPredicateOperator.INCREASED
+    if any(token in _DECREASE_WORDS for token in directions):
+        return AskPredicateOperator.DECREASED
+    return None
+
+
+def _parse_predicate_groups(question: str, metrics: list[str]) -> ParsedPredicates:
     question_tokens = _tokens(question)
-    occurrences: list[tuple[int, int, AskAnalyticalPredicate]] = []
+    intent = bool(set(question_tokens) & _DIRECTION_WORDS)
+    if not intent:
+        return ParsedPredicates(intent=False, supported=True, groups=[])
+    occurrences: list[tuple[int, int, str]] = []
     for metric in metrics:
         metric_tokens = _tokens(metric)
         position = _phrase_position(question_tokens, metric)
-        if position is None:
-            continue
-        start = max(0, position - 2)
-        end = min(len(question_tokens), position + len(metric_tokens) + 4)
-        following = question_tokens[position + len(metric_tokens) : end]
-        preceding = question_tokens[start:position]
-        if (preceding and preceding[-1] == "not") or (
-            "not" in following
-            and next(
-                (
-                    following.index(token)
-                    for token in following
-                    if token in _INCREASE_WORDS | _DECREASE_WORDS
-                ),
-                len(following),
-            )
-            > following.index("not")
-        ):
-            continue
-        operator: AskPredicateOperator | None = None
-        for token in [*following, *reversed(preceding)]:
-            if token in _INCREASE_WORDS:
-                operator = AskPredicateOperator.INCREASED
-                break
-            if token in _DECREASE_WORDS:
-                operator = AskPredicateOperator.DECREASED
-                break
-        if operator is not None:
-            occurrences.append(
-                (
-                    position,
-                    position + len(metric_tokens),
-                    AskAnalyticalPredicate(metric=metric, operator=operator),
-                )
-            )
-    occurrences.sort(key=lambda value: (value[0], value[2].metric))
+        if position is not None:
+            occurrences.append((position, position + len(metric_tokens), metric))
+    occurrences.sort(key=lambda value: (value[0], value[2]))
     if not occurrences:
-        return []
-    groups: list[list[AskAnalyticalPredicate]] = [[occurrences[0][2]]]
-    previous_end = occurrences[0][1]
-    for position, end, predicate in occurrences[1:]:
+        return ParsedPredicates(intent=True, supported=False, groups=[])
+
+    predicates: list[AskAnalyticalPredicate] = []
+    for index, (_position, end, metric) in enumerate(occurrences):
+        next_position = (
+            occurrences[index + 1][0] if index + 1 < len(occurrences) else len(question_tokens)
+        )
+        operator = _predicate_operator(question_tokens[end:next_position])
+        if operator is None and index + 1 < len(occurrences):
+            connector = set(question_tokens[end:next_position])
+            if "or" in connector:
+                chain_end = occurrences[index + 1][1]
+                after_chain = (
+                    occurrences[index + 2][0]
+                    if index + 2 < len(occurrences)
+                    else len(question_tokens)
+                )
+                operator = _predicate_operator(question_tokens[chain_end:after_chain])
+        if operator is None:
+            return ParsedPredicates(intent=True, supported=False, groups=[])
+        predicate_tokens = question_tokens[max(0, end - len(_tokens(metric)) - 1) : next_position]
+        if any(
+            predicate_tokens[position] == "not"
+            and position + 1 < len(predicate_tokens)
+            and predicate_tokens[position + 1] in _DIRECTION_WORDS
+            for position in range(len(predicate_tokens))
+        ):
+            return ParsedPredicates(intent=True, supported=False, groups=[])
+        predicates.append(AskAnalyticalPredicate(metric=metric, operator=operator))
+
+    groups: list[list[AskAnalyticalPredicate]] = [[predicates[0]]]
+    for index, predicate in enumerate(predicates[1:], start=1):
+        previous_end = occurrences[index - 1][1]
+        position = occurrences[index][0]
         connector = set(question_tokens[previous_end:position])
-        if "or" in connector or ("either" in connector and "and" not in connector):
+        if "or" in connector and not ({"and", "while"} & connector):
             groups[-1].append(predicate)
-        else:
+        elif {"and", "while"} & connector:
             groups.append([predicate])
-        previous_end = end
-    return [AskAnalyticalPredicateGroup(alternatives=group) for group in groups]
+        else:
+            return ParsedPredicates(intent=True, supported=False, groups=[])
+    return ParsedPredicates(
+        intent=True,
+        supported=True,
+        groups=[AskAnalyticalPredicateGroup(alternatives=group) for group in groups],
+    )
 
 
 def _raw_rows(table: DocumentTable, key_index: int) -> dict[str, tuple[str, list[Any]]]:
@@ -496,12 +520,17 @@ class AskAnalyticsService:
                 AskAnalyticalRow(normalized_key=key, display_label=display, metrics=cells)
             )
 
-        predicate_groups = _parse_predicate_groups(question, requested_metrics)
-        filtered_rows = [
-            row
-            for row in all_rows
-            if not predicate_groups or self._matches_predicates(row, predicate_groups)
-        ]
+        predicates = _parse_predicate_groups(question, requested_metrics)
+        predicate_groups = predicates.groups
+        filtered_rows = (
+            []
+            if predicates.intent and not predicates.supported
+            else [
+                row
+                for row in all_rows
+                if not predicate_groups or self._matches_predicates(row, predicate_groups)
+            ]
+        )
         authoritative = 0
         unavailable_count = 0
         changes_by_metric: dict[str, list[tuple[Decimal, str, AskMetricCell]]] = defaultdict(list)
@@ -565,6 +594,7 @@ class AskAnalyticsService:
             filtered_rows,
             key_changes,
             predicate_groups=predicate_groups,
+            predicate_incomplete=predicates.intent and not predicates.supported,
             row_scoped=bool(scoped),
             total_rows=total_rows,
         )
@@ -647,9 +677,15 @@ class AskAnalyticsService:
         key_changes: list[AskKeyChange],
         *,
         predicate_groups: list[AskAnalyticalPredicateGroup],
+        predicate_incomplete: bool,
         row_scoped: bool,
         total_rows: int,
     ) -> str:
+        if predicate_incomplete:
+            return (
+                "The requested predicate could not be evaluated using the supported "
+                "deterministic comparison grammar; no rows were matched."
+            )
         if predicate_groups:
             return (
                 f"{len(rows)} rows satisfied the authoritative comparison conditions. "

@@ -6,7 +6,9 @@ from corpusdelta.core.config import Settings
 from corpusdelta.models.comparison import Comparison, ComparisonEvidence, ComparisonItem
 from corpusdelta.models.document import DocumentTable
 from corpusdelta.schemas.ask import (
+    AskAnalyticalRow,
     AskAnswerType,
+    AskMetricCell,
     AskMetricCellState,
     AskResolvedScope,
     AskScopeMode,
@@ -14,9 +16,38 @@ from corpusdelta.schemas.ask import (
 from corpusdelta.services.ask import AskAuthority, AskService
 from corpusdelta.services.ask_analytics import (
     AskAnalyticsService,
+    _parse_predicate_groups,
     _requested_metrics,
     _requested_phrases,
 )
+
+
+def predicate_row(
+    *,
+    metric_a: tuple[AskMetricCellState, str | None],
+    metric_b: tuple[AskMetricCellState, str | None],
+    metric_c: tuple[AskMetricCellState, str | None],
+) -> AskAnalyticalRow:
+    return AskAnalyticalRow(
+        normalized_key="entity-a",
+        display_label="Entity A",
+        metrics=[
+            AskMetricCell(
+                fact_id=f"metric-{index}",
+                state=state,
+                normalized_row_key="entity-a",
+                metric=metric,
+                absolute_delta=delta,
+            )
+            for index, (metric, (state, delta)) in enumerate(
+                [
+                    ("Metric A", metric_a),
+                    ("Metric B", metric_b),
+                    ("Metric C", metric_c),
+                ]
+            )
+        ],
+    )
 
 
 def evidence(
@@ -250,6 +281,82 @@ def test_increased_and_decreased_predicates_use_only_authoritative_deltas() -> N
 
     assert [row.normalized_key for row in increased.analysis.tables[0].rows] == ["north"]
     assert [row.normalized_key for row in decreased.analysis.tables[0].rows] == ["south"]
+
+
+def test_shared_suffix_or_predicate_preserves_and_or_structure() -> None:
+    parsed = _parse_predicate_groups(
+        "Metric A increased while either Metric B or Metric C increased.",
+        ["Metric A", "Metric B", "Metric C"],
+    )
+
+    assert parsed.intent is True
+    assert parsed.supported is True
+    assert [
+        [(predicate.metric, predicate.operator) for predicate in group.alternatives]
+        for group in parsed.groups
+    ] == [
+        [("Metric A", "INCREASED")],
+        [("Metric B", "INCREASED"), ("Metric C", "INCREASED")],
+    ]
+
+
+def test_shared_suffix_predicate_requires_authority_in_each_and_group() -> None:
+    parsed = _parse_predicate_groups(
+        "Metric A increased while either Metric B or Metric C increased.",
+        ["Metric A", "Metric B", "Metric C"],
+    )
+    service = AskAnalyticsService(Settings())
+    first_only = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.BLANK_SOURCE, None),
+        metric_c=(AskMetricCellState.METRIC_NOT_AVAILABLE, None),
+    )
+    second_matches = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.AUTHORITATIVE_CHANGE, "2"),
+        metric_c=(AskMetricCellState.NO_M4_NUMERIC_ITEM, None),
+    )
+    third_matches = predicate_row(
+        metric_a=(AskMetricCellState.AUTHORITATIVE_CHANGE, "5"),
+        metric_b=(AskMetricCellState.MISSING_ROW, None),
+        metric_c=(AskMetricCellState.AUTHORITATIVE_CHANGE, "1"),
+    )
+    first_missing = predicate_row(
+        metric_a=(AskMetricCellState.BLANK_TARGET, None),
+        metric_b=(AskMetricCellState.AUTHORITATIVE_CHANGE, "2"),
+        metric_c=(AskMetricCellState.AUTHORITATIVE_CHANGE, "1"),
+    )
+
+    assert service._matches_predicates(first_only, parsed.groups) is False
+    assert service._matches_predicates(second_matches, parsed.groups) is True
+    assert service._matches_predicates(third_matches, parsed.groups) is True
+    assert service._matches_predicates(first_missing, parsed.groups) is False
+
+
+def test_incomplete_or_negated_predicate_fails_closed() -> None:
+    incomplete = _parse_predicate_groups(
+        "Metric A increased while Metric B changed.",
+        ["Metric A", "Metric B"],
+    )
+    negated = _parse_predicate_groups(
+        "Metric A did not increase while Metric B increased.",
+        ["Metric A", "Metric B"],
+    )
+
+    assert incomplete.intent is True and incomplete.supported is False
+    assert incomplete.groups == []
+    assert negated.intent is True and negated.supported is False
+    assert negated.groups == []
+
+
+def test_incomplete_predicate_does_not_return_unfiltered_population() -> None:
+    result = projection(question="Revenue increased while Cost changed from 2025 to 2026.")
+    table = result.analysis.tables[0]
+
+    assert table.coverage.total_rows == 2
+    assert table.coverage.matched_rows == 0
+    assert table.rows == []
+    assert table.key_changes == []
 
 
 def test_and_or_predicates_fail_closed_for_unavailable_metrics() -> None:
