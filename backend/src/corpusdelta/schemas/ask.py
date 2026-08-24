@@ -43,6 +43,20 @@ class AskMetricCellState(StrEnum):
     METRIC_NOT_AVAILABLE = "METRIC_NOT_AVAILABLE"
 
 
+class AskPredicateOperator(StrEnum):
+    INCREASED = "INCREASED"
+    DECREASED = "DECREASED"
+
+
+class AskAnalyticalPredicate(BaseModel):
+    metric: str
+    operator: AskPredicateOperator
+
+
+class AskAnalyticalPredicateGroup(BaseModel):
+    alternatives: list[AskAnalyticalPredicate] = Field(min_length=1)
+
+
 class AskScope(BaseModel):
     mode: AskScopeMode = AskScopeMode.FAMILY
     family_key: str | None = None
@@ -149,13 +163,19 @@ class AskKeyChange(BaseModel):
     metric: str
     normalized_row_key: str
     display_label: str
+    source_value: str
+    target_value: str
     absolute_delta: str
     absolute_delta_display: str
+    relative_percentage_change_display: str | None = None
+    percentage_point_delta_display: str | None = None
+    direction: AskPredicateOperator
     comparison_item_id: uuid.UUID
 
 
 class AskAnalysisCoverage(BaseModel):
     total_rows: int
+    matched_rows: int
     returned_rows: int
     omitted_rows: int
     truncated: bool
@@ -173,6 +193,9 @@ class AskTableProjection(BaseModel):
     requested_metrics: list[str]
     available_metrics: list[str]
     unavailable_metrics: list[str]
+    predicate_groups: list[AskAnalyticalPredicateGroup] = Field(default_factory=list)
+    citation_ids: list[str] = Field(default_factory=list)
+    deterministic_summary: str
     coverage: AskAnalysisCoverage
     rows: list[AskAnalyticalRow]
     key_changes: list[AskKeyChange]
@@ -185,6 +208,8 @@ class AskNumericTableAnalysis(BaseModel):
     target_document_id: uuid.UUID
     source_year: int
     target_year: int
+    selected_table_item_id: uuid.UUID
+    deterministic_summary: str
     tables: list[AskTableProjection]
 
 

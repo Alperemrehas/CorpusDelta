@@ -14,6 +14,8 @@ from corpusdelta.models.document import Document, DocumentTable
 from corpusdelta.schemas.ask import (
     AskAnalysisCoverage,
     AskAnalysisEvidenceReference,
+    AskAnalyticalPredicate,
+    AskAnalyticalPredicateGroup,
     AskAnalyticalRow,
     AskCitation,
     AskDeterministicFact,
@@ -21,6 +23,7 @@ from corpusdelta.schemas.ask import (
     AskMetricCell,
     AskMetricCellState,
     AskNumericTableAnalysis,
+    AskPredicateOperator,
     AskTableProjection,
 )
 from corpusdelta.services.interpretation_numeric_policy import (
@@ -30,6 +33,8 @@ from corpusdelta.services.interpretation_numeric_policy import (
 from corpusdelta.services.temporal import normalized_text, parse_numeric
 
 _WORDS = re.compile(r"[a-z0-9]+", re.IGNORECASE)
+_INCREASE_WORDS = {"increase", "increased", "higher", "more", "grew", "rose"}
+_DECREASE_WORDS = {"decrease", "decreased", "fewer", "lower", "fell", "dropped"}
 
 
 @dataclass(frozen=True)
@@ -108,6 +113,62 @@ def _requested_metrics(question: str, headers: list[str]) -> list[str]:
     ]
 
 
+def _parse_predicate_groups(question: str, metrics: list[str]) -> list[AskAnalyticalPredicateGroup]:
+    question_tokens = _tokens(question)
+    occurrences: list[tuple[int, int, AskAnalyticalPredicate]] = []
+    for metric in metrics:
+        metric_tokens = _tokens(metric)
+        position = _phrase_position(question_tokens, metric)
+        if position is None:
+            continue
+        start = max(0, position - 2)
+        end = min(len(question_tokens), position + len(metric_tokens) + 4)
+        following = question_tokens[position + len(metric_tokens) : end]
+        preceding = question_tokens[start:position]
+        if (preceding and preceding[-1] == "not") or (
+            "not" in following
+            and next(
+                (
+                    following.index(token)
+                    for token in following
+                    if token in _INCREASE_WORDS | _DECREASE_WORDS
+                ),
+                len(following),
+            )
+            > following.index("not")
+        ):
+            continue
+        operator: AskPredicateOperator | None = None
+        for token in [*following, *reversed(preceding)]:
+            if token in _INCREASE_WORDS:
+                operator = AskPredicateOperator.INCREASED
+                break
+            if token in _DECREASE_WORDS:
+                operator = AskPredicateOperator.DECREASED
+                break
+        if operator is not None:
+            occurrences.append(
+                (
+                    position,
+                    position + len(metric_tokens),
+                    AskAnalyticalPredicate(metric=metric, operator=operator),
+                )
+            )
+    occurrences.sort(key=lambda value: (value[0], value[2].metric))
+    if not occurrences:
+        return []
+    groups: list[list[AskAnalyticalPredicate]] = [[occurrences[0][2]]]
+    previous_end = occurrences[0][1]
+    for position, end, predicate in occurrences[1:]:
+        connector = set(question_tokens[previous_end:position])
+        if "or" in connector or ("either" in connector and "and" not in connector):
+            groups[-1].append(predicate)
+        else:
+            groups.append([predicate])
+        previous_end = end
+    return [AskAnalyticalPredicateGroup(alternatives=group) for group in groups]
+
+
 def _raw_rows(table: DocumentTable, key_index: int) -> dict[str, tuple[str, list[Any]]]:
     result: dict[str, tuple[str, list[Any]]] = {}
     for raw_row in table.structured_data:
@@ -171,22 +232,27 @@ class AskAnalyticsService:
         ]
         if not table_items:
             return None
-        all_headers = list(
-            dict.fromkeys(
-                str(header)
-                for item in table_items
-                for header in [
-                    *item.result.get("source_headers", []),
-                    *item.result.get("target_headers", []),
-                ]
-            )
-        )
+        all_headers: list[str] = []
+        for item in table_items:
+            metric_row_indexes = {int(value) for value in item.result.get("row_key_columns", [])}
+            for headers in (
+                item.result.get("source_headers", []),
+                item.result.get("target_headers", []),
+            ):
+                for index, header in enumerate(headers):
+                    if index not in metric_row_indexes and str(header) not in all_headers:
+                        all_headers.append(str(header))
         requested = _requested_metrics(question, all_headers)
         if not requested:
             return None
 
-        scored: list[tuple[int, ComparisonItem, list[str]]] = []
+        numeric_by_parent: dict[uuid.UUID, list[ComparisonItem]] = defaultdict(list)
+        for item in items:
+            if item.item_type == "NUMERIC" and item.parent_item_id:
+                numeric_by_parent[item.parent_item_id].append(item)
+        scored: list[tuple[int, int, ComparisonItem, list[str]]] = []
         question_tokens = _tokens(question)
+        normalized_question = normalized_text(question)
         for item in table_items:
             headers = list(
                 dict.fromkeys(
@@ -212,24 +278,33 @@ class AskAnalyticsService:
                 else ""
             )
             dimension_score = 1 if _phrase_position(question_tokens, dimension) is not None else 0
-            scored.append((len(matched) * 10 + dimension_score, item, matched))
-        best = max((score for score, _item, _matched in scored), default=0)
-        selected_tables = [
-            (item, matched) for score, item, matched in scored if score == best and best > 0
-        ]
-        if not selected_tables:
+            row_keys = {
+                normalized_text(str(numeric.result.get("row_key", "")))
+                for numeric in numeric_by_parent.get(item.id, [])
+            }
+            if any(
+                key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", normalized_question)
+                for key in row_keys
+            ):
+                dimension_score += 2
+            scored.append((len(matched), dimension_score, item, matched))
+        candidates = [value for value in scored if value[0] > 0]
+        if not candidates:
             return None
 
-        numeric_by_parent: dict[uuid.UUID, list[ComparisonItem]] = defaultdict(list)
-        for item in items:
-            if item.item_type == "NUMERIC" and item.parent_item_id:
-                numeric_by_parent[item.parent_item_id].append(item)
-
-        projections: list[AskTableProjection] = []
+        projected: list[
+            tuple[
+                int,
+                int,
+                ComparisonItem,
+                AskTableProjection,
+                list[tuple[int, AskCitation]],
+                list[AskDeterministicFact],
+            ]
+        ] = []
         citations: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], tuple[int, AskCitation]] = {}
         facts: list[AskDeterministicFact] = []
-        remaining_rows = self.settings.ask_max_analysis_rows
-        for table_item, _matched in selected_tables:
+        for metric_score, dimension_score, table_item, _matched in candidates:
             projection, table_citations, table_facts = self._project_table(
                 session,
                 question=question,
@@ -238,12 +313,31 @@ class AskAnalyticsService:
                 numeric_items=numeric_by_parent.get(table_item.id, []),
                 requested_metrics=requested,
                 documents=documents,
-                row_limit=max(remaining_rows, 0),
+                row_limit=self.settings.ask_max_analysis_rows,
                 source_year=source_year,
                 target_year=target_year,
             )
-            projections.append(projection)
-            remaining_rows -= projection.coverage.returned_rows
+            projected.append(
+                (
+                    metric_score,
+                    dimension_score,
+                    table_item,
+                    projection,
+                    table_citations,
+                    table_facts,
+                )
+            )
+        projected.sort(
+            key=lambda value: (
+                -value[0],
+                -value[1],
+                -value[3].coverage.authoritative_cells,
+                value[2].ordinal,
+                str(value[2].id),
+            )
+        )
+        projections = [value[3] for value in projected]
+        for _metric, _dimension, _item, _projection, table_citations, table_facts in projected:
             for ordinal, citation in table_citations:
                 assert (
                     citation.comparison_id and citation.comparison_item_id and citation.evidence_id
@@ -273,6 +367,8 @@ class AskAnalyticsService:
                 target_document_id=comparison.target_document_id,
                 source_year=source_year,
                 target_year=target_year,
+                selected_table_item_id=projections[0].table_item_id,
+                deterministic_summary=projections[0].deterministic_summary,
                 tables=projections,
             ),
             citations=ordered_citations,
@@ -328,11 +424,6 @@ class AskAnalyticsService:
         all_rows: list[AskAnalyticalRow] = []
         citations: list[tuple[int, AskCitation]] = []
         facts: list[AskDeterministicFact] = []
-        authoritative = 0
-        unavailable_count = 0
-        changes_by_metric: dict[str, list[tuple[Decimal, str, AskMetricCell]]] = defaultdict(list)
-        increases: dict[str, int] = defaultdict(int)
-        decreases: dict[str, int] = defaultdict(int)
         source_header_index = {
             normalized_text(value): index for index, value in enumerate(source_headers)
         }
@@ -355,13 +446,6 @@ class AskAnalyticsService:
                 target_raw = self._raw_cell(target_entry, target_index)
                 if item is not None:
                     cell = self._authoritative_cell(item, key, metric)
-                    authoritative += 1
-                    delta = Decimal(str(cell.absolute_delta))
-                    if delta > 0:
-                        increases[metric] += 1
-                    elif delta < 0:
-                        decreases[metric] += 1
-                    changes_by_metric[metric].append((abs(delta), key, cell))
                     item_citations = self._citations(item, documents)
                     citations.extend((item.ordinal, citation) for citation in item_citations)
                     facts.append(
@@ -393,7 +477,6 @@ class AskAnalyticsService:
                         source_raw,
                         target_raw,
                     )
-                    unavailable_count += 1
                     cell = AskMetricCell(
                         fact_id=f"table:{table_item.id}:{key}:{normalized_metric}",
                         state=state,
@@ -413,6 +496,31 @@ class AskAnalyticsService:
                 AskAnalyticalRow(normalized_key=key, display_label=display, metrics=cells)
             )
 
+        predicate_groups = _parse_predicate_groups(question, requested_metrics)
+        filtered_rows = [
+            row
+            for row in all_rows
+            if not predicate_groups or self._matches_predicates(row, predicate_groups)
+        ]
+        authoritative = 0
+        unavailable_count = 0
+        changes_by_metric: dict[str, list[tuple[Decimal, str, AskMetricCell]]] = defaultdict(list)
+        increases: dict[str, int] = defaultdict(int)
+        decreases: dict[str, int] = defaultdict(int)
+        for row in filtered_rows:
+            for cell in row.metrics:
+                if cell.state != AskMetricCellState.AUTHORITATIVE_CHANGE:
+                    unavailable_count += 1
+                    continue
+                authoritative += 1
+                assert cell.absolute_delta is not None
+                delta = Decimal(cell.absolute_delta)
+                if delta > 0:
+                    increases[cell.metric] += 1
+                elif delta < 0:
+                    decreases[cell.metric] += 1
+                changes_by_metric[cell.metric].append((abs(delta), row.normalized_key, cell))
+
         key_changes: list[AskKeyChange] = []
         for metric in requested_metrics:
             ranked = sorted(
@@ -424,21 +532,42 @@ class AskAnalyticsService:
                 assert (
                     cell.comparison_item_id and cell.absolute_delta and cell.absolute_delta_display
                 )
-                row = next(value for value in all_rows if value.normalized_key == key)
+                row = next(value for value in filtered_rows if value.normalized_key == key)
+                assert cell.source_value is not None and cell.target_value is not None
+                direction = (
+                    AskPredicateOperator.INCREASED
+                    if Decimal(cell.absolute_delta) > 0
+                    else AskPredicateOperator.DECREASED
+                )
                 key_changes.append(
                     AskKeyChange(
                         fact_id=cell.fact_id,
                         metric=metric,
                         normalized_row_key=key,
                         display_label=row.display_label,
+                        source_value=cell.source_value,
+                        target_value=cell.target_value,
                         absolute_delta=cell.absolute_delta,
                         absolute_delta_display=cell.absolute_delta_display,
+                        relative_percentage_change_display=(
+                            cell.relative_percentage_change_display
+                        ),
+                        percentage_point_delta_display=cell.percentage_point_delta_display,
+                        direction=direction,
                         comparison_item_id=cell.comparison_item_id,
                     )
                 )
         total_rows = len(population)
-        rows = all_rows[:row_limit]
+        matched_rows = len(filtered_rows)
+        rows = filtered_rows[:row_limit]
         returned_rows = len(rows)
+        summary = self._deterministic_summary(
+            filtered_rows,
+            key_changes,
+            predicate_groups=predicate_groups,
+            row_scoped=bool(scoped),
+            total_rows=total_rows,
+        )
         projection = AskTableProjection(
             table_item_id=table_item.id,
             source_table_id=source_table.id,
@@ -447,11 +576,15 @@ class AskAnalyticsService:
             requested_metrics=requested_metrics,
             available_metrics=available,
             unavailable_metrics=unavailable,
+            predicate_groups=predicate_groups,
+            citation_ids=[],
+            deterministic_summary=summary,
             coverage=AskAnalysisCoverage(
                 total_rows=total_rows,
+                matched_rows=matched_rows,
                 returned_rows=returned_rows,
-                omitted_rows=total_rows - returned_rows,
-                truncated=returned_rows < total_rows,
+                omitted_rows=matched_rows - returned_rows,
+                truncated=returned_rows < matched_rows,
                 authoritative_cells=authoritative,
                 unavailable_cells=unavailable_count,
                 increase_counts=dict(increases),
@@ -469,15 +602,89 @@ class AskAnalyticsService:
             for cell in row.metrics
             if cell.comparison_item_id is not None
         } | {change.comparison_item_id for change in key_changes}
+        visible_citations = [
+            (ordinal, citation)
+            for ordinal, citation in citations
+            if citation.comparison_item_id in visible_item_ids
+        ]
+        projection.citation_ids = list(
+            dict.fromkeys(citation.citation_id for _ordinal, citation in visible_citations)
+        )
         return (
             projection,
-            [
-                (ordinal, citation)
-                for ordinal, citation in citations
-                if citation.comparison_item_id in visible_item_ids
-            ],
+            visible_citations,
             [fact for fact in facts if fact.fact_id in visible_fact_ids],
         )
+
+    @staticmethod
+    def _matches_predicates(
+        row: AskAnalyticalRow, groups: list[AskAnalyticalPredicateGroup]
+    ) -> bool:
+        cells = {normalized_text(cell.metric): cell for cell in row.metrics}
+        for group in groups:
+            matched = False
+            for predicate in group.alternatives:
+                cell = cells.get(normalized_text(predicate.metric))
+                if (
+                    cell is None
+                    or cell.state != AskMetricCellState.AUTHORITATIVE_CHANGE
+                    or cell.absolute_delta is None
+                ):
+                    continue
+                delta = Decimal(cell.absolute_delta)
+                matched = (predicate.operator == AskPredicateOperator.INCREASED and delta > 0) or (
+                    predicate.operator == AskPredicateOperator.DECREASED and delta < 0
+                )
+                if matched:
+                    break
+            if not matched:
+                return False
+        return True
+
+    @staticmethod
+    def _deterministic_summary(
+        rows: list[AskAnalyticalRow],
+        key_changes: list[AskKeyChange],
+        *,
+        predicate_groups: list[AskAnalyticalPredicateGroup],
+        row_scoped: bool,
+        total_rows: int,
+    ) -> str:
+        if predicate_groups:
+            return (
+                f"{len(rows)} rows satisfied the authoritative comparison conditions. "
+                "Representative matches are shown below; unavailable comparisons remain "
+                "explicit."
+            )
+        if row_scoped:
+            statements: list[str] = []
+            for row in rows:
+                for cell in row.metrics:
+                    if cell.state != AskMetricCellState.AUTHORITATIVE_CHANGE:
+                        continue
+                    statements.append(
+                        f"{row.display_label} · {cell.metric} changed from "
+                        f"{cell.source_value} to {cell.target_value} "
+                        f"({cell.absolute_delta_display})."
+                    )
+                    if len(statements) == 3:
+                        return " ".join(statements)
+            return " ".join(statements) or (
+                "The selected row has no authoritative numeric-change items for the "
+                "requested metrics; unavailable comparisons remain explicit."
+            )
+        base = (
+            f"{total_rows} rows are in scope. Authoritative comparisons are shown where "
+            "available; missing authority remains explicit."
+        )
+        if not key_changes:
+            return base
+        examples = "; ".join(
+            f"{change.display_label} · {change.metric}: {change.source_value} to "
+            f"{change.target_value} ({change.absolute_delta_display})"
+            for change in key_changes[:3]
+        )
+        return f"{base} Largest authoritative changes include {examples}."
 
     @staticmethod
     def _raw_cell(entry: tuple[str, list[Any]] | None, index: int | None) -> Any:

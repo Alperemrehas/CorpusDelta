@@ -77,9 +77,18 @@ export interface AskKeyChange {
   metric: string
   normalized_row_key: string
   display_label: string
+  source_value: string
+  target_value: string
   absolute_delta: string
   absolute_delta_display: string
+  relative_percentage_change_display: string | null
+  percentage_point_delta_display: string | null
+  direction: 'INCREASED' | 'DECREASED'
   comparison_item_id: string
+}
+
+export interface AskAnalyticalPredicateGroup {
+  alternatives: { metric: string; operator: 'INCREASED' | 'DECREASED' }[]
 }
 
 export interface AskTableProjection {
@@ -90,8 +99,12 @@ export interface AskTableProjection {
   requested_metrics: string[]
   available_metrics: string[]
   unavailable_metrics: string[]
+  predicate_groups: AskAnalyticalPredicateGroup[]
+  citation_ids: string[]
+  deterministic_summary: string
   coverage: {
     total_rows: number
+    matched_rows: number
     returned_rows: number
     omitted_rows: number
     truncated: boolean
@@ -111,6 +124,8 @@ export interface AskNumericTableAnalysis {
   target_document_id: string
   source_year: number
   target_year: number
+  selected_table_item_id: string
+  deterministic_summary: string
   tables: AskTableProjection[]
 }
 

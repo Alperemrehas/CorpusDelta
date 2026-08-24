@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { AskMetricCell, AskNumericTableAnalysis } from '../api/ask'
+import type { AskCitation, AskMetricCell, AskNumericTableAnalysis } from '../api/ask'
 
 const PAGE_SIZE = 25
 
@@ -92,9 +92,20 @@ function AnalyticalChart({
   )
 }
 
-export function AskAnalyticalResult({ analysis }: { analysis: AskNumericTableAnalysis }) {
-  const [tableIndex, setTableIndex] = useState(0)
+export function AskAnalyticalResult({
+  analysis,
+  sources,
+}: {
+  analysis: AskNumericTableAnalysis
+  sources: AskCitation[]
+}) {
+  const initialTable = Math.max(
+    0,
+    analysis.tables.findIndex((table) => table.table_item_id === analysis.selected_table_item_id),
+  )
+  const [tableIndex, setTableIndex] = useState(initialTable)
   const [page, setPage] = useState(0)
+  const [showAllChanges, setShowAllChanges] = useState(false)
   const table = analysis.tables[tableIndex]
   const [metric, setMetric] = useState(table?.available_metrics[0] ?? table?.requested_metrics[0] ?? '')
   useEffect(() => {
@@ -106,6 +117,11 @@ export function AskAnalyticalResult({ analysis }: { analysis: AskNumericTableAna
     () => table?.rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [],
     [page, table],
   )
+  const primarySources = useMemo(
+    () => sources.filter((source) => table?.citation_ids.includes(source.citation_id)),
+    [sources, table],
+  )
+  const visibleChanges = showAllChanges ? table?.key_changes : table?.key_changes.slice(0, 6)
   if (!table) return null
   return (
     <div className="grid gap-6">
@@ -115,7 +131,7 @@ export function AskAnalyticalResult({ analysis }: { analysis: AskNumericTableAna
           {analysis.source_year} → {analysis.target_year} structured comparison
         </h3>
         <p className="mt-2 text-sm leading-6 text-slate-300">
-          CorpusDelta projected the existing deterministic comparison across {table.coverage.total_rows} {table.dimension_labels.join(' / ')} rows. Missing authority is shown explicitly and is never treated as zero.
+          {table.deterministic_summary}
         </p>
         {analysis.tables.length > 1 && (
           <select className="field mt-4 max-w-md" value={tableIndex} onChange={(event) => setTableIndex(Number(event.target.value))}>
@@ -128,21 +144,27 @@ export function AskAnalyticalResult({ analysis }: { analysis: AskNumericTableAna
         <h3 className="font-semibold text-white">Key changes</h3>
         {table.key_changes.length ? (
           <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {table.key_changes.map((change) => (
+            {visibleChanges?.map((change) => (
               <article className="rounded-xl border border-slate-800 bg-slate-950/45 p-4" key={change.fact_id}>
                 <p className="text-xs uppercase tracking-wide text-cyan-300">{change.metric}</p>
                 <p className="mt-2 font-medium text-white">{change.display_label}</p>
-                <p className="mt-1 text-2xl font-semibold text-slate-100">{change.absolute_delta_display}</p>
-                <p className="mt-1 text-xs text-slate-500">Largest authoritative changes within this metric</p>
+                <p className="mt-2 text-lg font-semibold text-slate-100">{change.source_value} → {change.target_value}</p>
+                <p className="mt-1 text-sm font-medium text-cyan-200">
+                  {change.absolute_delta_display}
+                  {change.relative_percentage_change_display ? ` · ${change.relative_percentage_change_display}` : ''}
+                  {change.percentage_point_delta_display ? ` · ${change.percentage_point_delta_display}` : ''}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">Largest authoritative {change.direction === 'INCREASED' ? 'increase' : 'decrease'} within this metric</p>
               </article>
             ))}
           </div>
         ) : <p className="mt-2 text-sm text-slate-400">No authoritative numeric changes were available.</p>}
+        {table.key_changes.length > 6 && <button className="mt-3 text-sm text-cyan-300" onClick={() => setShowAllChanges((value) => !value)}>{showAllChanges ? 'Show fewer' : `Show all ${table.key_changes.length} changes`}</button>}
       </div>
 
       <div>
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div><h3 className="font-semibold text-white">Comparison table</h3><p className="mt-1 text-xs text-slate-500">{table.coverage.returned_rows} of {table.coverage.total_rows} rows returned{table.coverage.truncated ? ` · ${table.coverage.omitted_rows} omitted by response limit` : ''}</p></div>
+          <div><h3 className="font-semibold text-white">Comparison table</h3><p className="mt-1 text-xs text-slate-500">{table.coverage.total_rows} rows are in scope · {table.coverage.matched_rows} match the requested conditions · authoritative comparisons are shown where available{table.coverage.truncated ? ` · ${table.coverage.omitted_rows} matched rows omitted by response limit` : ''}</p></div>
           <p className="text-xs text-slate-400">Available: {table.available_metrics.join(', ') || 'none'} · Unavailable: {table.unavailable_metrics.join(', ') || 'none'}</p>
         </div>
         <div className="mt-3 overflow-x-auto rounded-xl border border-slate-800">
@@ -166,6 +188,22 @@ export function AskAnalyticalResult({ analysis }: { analysis: AskNumericTableAna
         <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold text-white">Authoritative values</h3><select className="field max-w-xs" value={metric} onChange={(event) => setMetric(event.target.value)}>{table.available_metrics.map((value) => <option key={value} value={value}>{value}</option>)}</select></div>
         <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/45 p-4"><AnalyticalChart metric={metric} rows={table.rows} sourceYear={analysis.source_year} targetYear={analysis.target_year} /></div>
       </div>
+
+      {primarySources.length > 0 && <div>
+        <h3 className="font-semibold text-white">Sources</h3>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {primarySources.map((source) => {
+            const cell = table.rows.flatMap((row) => row.metrics.map((metricCell) => ({ row, metricCell }))).find(({ metricCell }) => metricCell.evidence.some((evidence) => evidence.evidence_id === source.evidence_id))
+            const side = String(source.structured_data?.side ?? '')
+            const value = side === 'SOURCE' ? cell?.metricCell.source_raw : cell?.metricCell.target_raw
+            return <article className="rounded-xl border border-slate-800 bg-slate-950/45 p-4" key={source.citation_id}>
+              <p className="font-medium text-white">{cell ? `${cell.row.display_label} · ${cell.metricCell.metric}` : source.document_title}</p>
+              <p className="mt-1 text-xs text-cyan-300">{source.year}{source.page_numbers.length ? ` · p. ${source.page_numbers.join(', ')}` : ''}{value !== null && value !== undefined && value !== '' ? ` · ${String(value)}` : ''}</p>
+              <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-300">{source.excerpt}</p>
+            </article>
+          })}
+        </div>
+      </div>}
     </div>
   )
 }

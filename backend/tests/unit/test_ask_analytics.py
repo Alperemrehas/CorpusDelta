@@ -5,7 +5,13 @@ from unittest.mock import MagicMock
 from corpusdelta.core.config import Settings
 from corpusdelta.models.comparison import Comparison, ComparisonEvidence, ComparisonItem
 from corpusdelta.models.document import DocumentTable
-from corpusdelta.schemas.ask import AskMetricCellState
+from corpusdelta.schemas.ask import (
+    AskAnswerType,
+    AskMetricCellState,
+    AskResolvedScope,
+    AskScopeMode,
+)
+from corpusdelta.services.ask import AskAuthority, AskService
 from corpusdelta.services.ask_analytics import (
     AskAnalyticsService,
     _requested_metrics,
@@ -213,6 +219,9 @@ def test_projection_deduplicates_evidence_and_ranks_within_metric() -> None:
     assert table.coverage.increase_counts == {"revenue": 1}
     assert table.coverage.decrease_counts == {"revenue": 1}
     assert all(change.metric == "revenue" for change in table.key_changes)
+    assert table.key_changes[0].source_value == "20"
+    assert table.key_changes[0].target_value == "10"
+    assert table.key_changes[0].direction == "DECREASED"
 
 
 def test_response_bound_applies_after_complete_population_analysis() -> None:
@@ -233,6 +242,88 @@ def test_row_scoped_question_keeps_only_exact_dimension_row() -> None:
     )
     table = result.analysis.tables[0]
     assert [row.normalized_key for row in table.rows] == ["north"]
+
+
+def test_increased_and_decreased_predicates_use_only_authoritative_deltas() -> None:
+    increased = projection(question="Which regions had Revenue increased from 2025 to 2026?")
+    decreased = projection(question="Which regions had Revenue decreased from 2025 to 2026?")
+
+    assert [row.normalized_key for row in increased.analysis.tables[0].rows] == ["north"]
+    assert [row.normalized_key for row in decreased.analysis.tables[0].rows] == ["south"]
+
+
+def test_and_or_predicates_fail_closed_for_unavailable_metrics() -> None:
+    strict = projection(
+        question=("Which regions had Revenue increased and Cost increased from 2025 to 2026?")
+    )
+    mixed = projection(
+        question=(
+            "Which regions had Revenue increased and either Cost increased or "
+            "Incidents increased from 2025 to 2026?"
+        )
+    )
+
+    assert strict.analysis.tables[0].rows == []
+    assert mixed.analysis.tables[0].rows == []
+    assert strict.analysis.tables[0].coverage.total_rows == 2
+    assert strict.analysis.tables[0].coverage.matched_rows == 0
+
+
+def test_predicate_filtering_precedes_response_bound() -> None:
+    result = projection(
+        row_limit=1,
+        question="Which regions had Revenue decreased from 2025 to 2026?",
+    )
+    coverage = result.analysis.tables[0].coverage
+
+    assert coverage.total_rows == 2
+    assert coverage.matched_rows == 1
+    assert coverage.returned_rows == 1
+    assert coverage.truncated is False
+
+
+def test_compact_model_packet_excludes_full_m4_results_and_preserves_ui_rows() -> None:
+    result = projection()
+    analysis = result.analysis
+    table = analysis.tables[0]
+    aliases = {
+        citation.citation_id: f"citation-{index}"
+        for index, citation in enumerate(result.citations, start=1)
+    }
+    model_citations = [
+        citation.model_copy(
+            update={
+                "citation_id": aliases[citation.citation_id],
+                "excerpt": citation.excerpt[:240],
+                "structured_data": {"side": citation.structured_data["side"]},
+            }
+        )
+        for citation in result.citations
+    ]
+    authority = AskAuthority(
+        answer_type=AskAnswerType.PAIRWISE_CHANGE,
+        scope=AskResolvedScope(
+            mode=AskScopeMode.FAMILY,
+            family_key="annual_reports",
+            document_ids=[uuid.UUID(int=1), uuid.UUID(int=2)],
+            years=[2025, 2026],
+        ),
+        citations=result.citations,
+        analysis=analysis,
+    )
+
+    packet = AskService(Settings(ask_max_analysis_model_rows=1))._analytical_model_packet(
+        "How did results by region change from 2025 to 2026? Compare Revenue.",
+        authority,
+        table,
+        model_citations,
+        aliases,
+    )
+
+    assert len(packet["rows"]) == 1
+    assert len(table.rows) == 2
+    assert "structured_data" not in packet
+    assert all("result" not in citation for citation in packet["citations"])
 
 
 def test_blank_metric_is_not_converted_to_zero() -> None:

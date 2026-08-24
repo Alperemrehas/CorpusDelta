@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -25,6 +26,7 @@ from corpusdelta.schemas.ask import (
     AskResponse,
     AskScopeMode,
     AskStatus,
+    AskTableProjection,
     AskValidation,
     AskValidationState,
 )
@@ -97,6 +99,22 @@ _CHANGE = {
     "added",
     "removed",
 }
+_PAIRWISE_ANALYTICAL = {
+    "increase",
+    "increased",
+    "decrease",
+    "decreased",
+    "higher",
+    "lower",
+    "more",
+    "fewer",
+    "largest",
+    "smallest",
+    "both",
+    "either",
+    "while",
+    "mixed",
+}
 _EVOLUTION = {"evolve", "evolved", "evolution", "over", "trend", "trajectory", "across"}
 _NUMERIC = {
     "metric",
@@ -125,6 +143,7 @@ _TABLE_CUES = {
     "organization",
     "organisation",
 }
+logger = logging.getLogger(__name__)
 
 
 class AskValidationError(ValueError):
@@ -169,7 +188,7 @@ def route_question(
     )
     terms = question_terms(question)
     numeric_match = any(terms & question_terms(label) for label in numeric_series_labels)
-    if words & _CHANGE and len(effective_years) == 2:
+    if words & (_CHANGE | _PAIRWISE_ANALYTICAL) and len(effective_years) == 2:
         return AskAnswerType.PAIRWISE_CHANGE
     if len(effective_years) >= 3 and words & _NUMERIC and numeric_match:
         return AskAnswerType.NUMERIC_TEMPORAL
@@ -182,6 +201,8 @@ def validate_ask_output(output: AskModelOutput, authority: AskAuthority) -> AskM
     allowed = {item.citation_id: item for item in authority.citations}
     issues: list[str] = []
     cited: list[AskCitation] = []
+    if re.search(r"\bcitation-\d+\b", output.answer, re.IGNORECASE):
+        issues.append("answer exposes an internal citation alias")
     for citation_id in output.citation_ids:
         citation = allowed.get(citation_id)
         if citation is None:
@@ -277,6 +298,23 @@ def validate_ask_output(output: AskModelOutput, authority: AskAuthority) -> AskM
         r"\b(?:all|complete|every)\b", output.answer, re.IGNORECASE
     ):
         issues.append("answer claims completeness from bounded authority")
+    if authority.analysis is not None:
+        table = next(
+            (
+                value
+                for value in authority.analysis.tables
+                if value.table_item_id == authority.analysis.selected_table_item_id
+            ),
+            authority.analysis.tables[0],
+        )
+        incomplete = table.coverage.unavailable_cells > 0 or table.coverage.truncated
+        if incomplete and re.search(
+            r"\b(?:all|every)\s+(?:rows?|cells?|values?)\s+"
+            r"(?:are|were|is)\s+(?:available|comparable|complete)\b",
+            output.answer,
+            re.IGNORECASE,
+        ):
+            issues.append("analytical answer makes an unsupported completeness claim")
     if issues:
         raise AskValidationError(issues)
     return output
@@ -790,9 +828,25 @@ class AskService:
         return {"bounded_result_excerpt": rendered[:limit], "truncated": True}
 
     def _synthesize(self, question: str, authority: AskAuthority) -> AskResponse:
+        analytical_table = None
+        if authority.analysis is not None:
+            analytical_table = next(
+                (
+                    table
+                    for table in authority.analysis.tables
+                    if table.table_item_id == authority.analysis.selected_table_item_id
+                ),
+                authority.analysis.tables[0],
+            )
+            selected_ids = set(analytical_table.citation_ids)
+            source_citations = [
+                citation for citation in authority.citations if citation.citation_id in selected_ids
+            ]
+        else:
+            source_citations = authority.citations
         bounded_citations: list[AskCitation] = []
         used = 0
-        for citation in authority.citations:
+        for citation in source_citations:
             size = len(citation.model_dump_json())
             if bounded_citations and used + size > self.settings.ask_max_context_characters:
                 break
@@ -803,10 +857,20 @@ class AskService:
             for index, item in enumerate(bounded_citations, start=1)
         }
         original_by_alias = {alias_by_id[item.citation_id]: item for item in bounded_citations}
-        model_citations = [
+        validation_citations = [
             item.model_copy(update={"citation_id": alias_by_id[item.citation_id]})
             for item in bounded_citations
         ]
+        model_citations = []
+        for item in bounded_citations:
+            update: dict[str, Any] = {"citation_id": alias_by_id[item.citation_id]}
+            if authority.analysis is not None:
+                update["excerpt"] = item.excerpt[:240]
+                update["structured_data"] = {
+                    "side": (item.structured_data or {}).get("side"),
+                    "locator": (item.structured_data or {}).get("locator"),
+                }
+            model_citations.append(item.model_copy(update=update))
         bounded_ids = set(alias_by_id)
         bounded_facts = [
             item.model_copy(
@@ -824,20 +888,38 @@ class AskService:
         bounded_authority = AskAuthority(
             answer_type=authority.answer_type,
             scope=authority.scope,
-            citations=model_citations,
+            citations=validation_citations,
             facts=bounded_facts,
             limitations=authority.limitations,
             analysis=authority.analysis,
         )
-        payload = {
-            "question": question,
-            "answer_type": authority.answer_type,
-            "scope": authority.scope.model_dump(mode="json"),
-            "citations": [item.model_dump(mode="json") for item in model_citations],
-            "deterministic_facts": [item.model_dump(mode="json") for item in bounded_facts],
-            "limitations": authority.limitations,
-            "analysis": self._model_analysis(authority.analysis),
-        }
+        if analytical_table is not None:
+            payload = self._analytical_model_packet(
+                question,
+                authority,
+                analytical_table,
+                model_citations,
+                alias_by_id,
+            )
+            bounded_facts = []
+            bounded_authority.facts = []
+            rendered_size = len(json.dumps(payload, sort_keys=True, default=str))
+            logger.info(
+                "ask analytical model packet characters=%d rows=%d citations=%d",
+                rendered_size,
+                len(payload["rows"]),
+                len(payload["citations"]),
+            )
+        else:
+            payload = {
+                "question": question,
+                "answer_type": authority.answer_type,
+                "scope": authority.scope.model_dump(mode="json"),
+                "citations": [item.model_dump(mode="json") for item in model_citations],
+                "deterministic_facts": [item.model_dump(mode="json") for item in bounded_facts],
+                "limitations": authority.limitations,
+                "analysis": self._model_analysis(authority.analysis),
+            }
         messages = [
             AnalysisMessage(
                 role="system",
@@ -848,6 +930,8 @@ class AskService:
                     "For analytical tables, use only labeled authoritative cells and supplied "
                     "deterministic rankings; do not derive rates, rank unlike metrics, treat a "
                     "larger value as a better outcome, or claim unbounded completeness. "
+                    "Write a short explanation (at most five short paragraphs or bullets). "
+                    "Do not expose internal citation aliases in visible prose. "
                     "Return structured JSON."
                 ),
             ),
@@ -906,6 +990,74 @@ class AskService:
             validation=AskValidation(state=AskValidationState.VALIDATED, technical_issues=issues),
             analysis=authority.analysis,
         )
+
+    def _analytical_model_packet(
+        self,
+        question: str,
+        authority: AskAuthority,
+        table: AskTableProjection,
+        citations: list[AskCitation],
+        alias_by_id: dict[str, str],
+    ) -> dict[str, Any]:
+        assert authority.analysis is not None
+        key_rows = {change.normalized_row_key for change in table.key_changes}
+        ordered_rows = sorted(
+            table.rows,
+            key=lambda row: (row.normalized_key not in key_rows, row.normalized_key),
+        )
+        compact_citations = [
+            {
+                "citation_id": citation.citation_id,
+                "document": citation.document_title,
+                "year": citation.year,
+                "pages": citation.page_numbers,
+                "side": (citation.structured_data or {}).get("side"),
+                "excerpt": citation.excerpt,
+            }
+            for citation in citations
+        ]
+        packet: dict[str, Any] = {
+            "question": question,
+            "source_year": authority.analysis.source_year,
+            "target_year": authority.analysis.target_year,
+            "dimension": table.dimension_labels,
+            "requested_metrics": table.requested_metrics,
+            "predicates": [group.model_dump(mode="json") for group in table.predicate_groups],
+            "key_changes": [change.model_dump(mode="json") for change in table.key_changes],
+            "coverage": table.coverage.model_dump(mode="json"),
+            "limitations": authority.limitations,
+            "citations": compact_citations,
+            "rows": [],
+        }
+        for row in ordered_rows[: self.settings.ask_max_analysis_model_rows]:
+            compact_row = {
+                "dimension_value": row.display_label,
+                "metrics": [
+                    {
+                        "metric": cell.metric,
+                        "state": cell.state,
+                        "source": cell.source_value,
+                        "target": cell.target_value,
+                        "absolute_delta": cell.absolute_delta_display,
+                        "relative_change": cell.relative_percentage_change_display,
+                        "percentage_point_delta": cell.percentage_point_delta_display,
+                        "citation_ids": [
+                            alias_by_id.get(f"m4:{evidence.evidence_id}")
+                            for evidence in cell.evidence
+                            if alias_by_id.get(f"m4:{evidence.evidence_id}")
+                        ],
+                    }
+                    for cell in row.metrics
+                ],
+            }
+            candidate = {**packet, "rows": [*packet["rows"], compact_row]}
+            if (
+                len(json.dumps(candidate, sort_keys=True, default=str))
+                > self.settings.ask_max_context_characters
+            ):
+                break
+            packet["rows"].append(compact_row)
+        return packet
 
     @staticmethod
     def _evidence_only(

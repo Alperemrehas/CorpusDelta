@@ -6,6 +6,7 @@ import pytest
 
 from corpusdelta.core.config import Settings
 from corpusdelta.schemas.ask import (
+    AskAnalysisCoverage,
     AskAnswerType,
     AskCitation,
     AskDeterministicFact,
@@ -16,6 +17,7 @@ from corpusdelta.schemas.ask import (
     AskScope,
     AskScopeMode,
     AskStatus,
+    AskTableProjection,
     AskValidationState,
 )
 from corpusdelta.services.analysis_llm import AnalysisModelUnavailableError
@@ -73,6 +75,27 @@ def citation(
         ),
         (
             "What changed from 2025 to 2026?",
+            [],
+            [2024, 2025, 2026],
+            [],
+            AskAnswerType.PAIRWISE_CHANGE,
+        ),
+        (
+            "Which entities had Metric A increase from 2025 to 2026?",
+            [],
+            [2024, 2025, 2026],
+            [],
+            AskAnswerType.PAIRWISE_CHANGE,
+        ),
+        (
+            "Which rows had the largest Metric A result from 2025 to 2026?",
+            [],
+            [2024, 2025, 2026],
+            [],
+            AskAnswerType.PAIRWISE_CHANGE,
+        ),
+        (
+            "Where was Metric A higher while Metric B was lower in 2025 and 2026?",
             [],
             [2024, 2025, 2026],
             [],
@@ -268,6 +291,22 @@ def test_unsupported_number_is_rejected() -> None:
         )
 
 
+def test_internal_citation_alias_is_rejected_from_visible_answer() -> None:
+    authority = AskAuthority(
+        answer_type=AskAnswerType.DOCUMENT_EVIDENCE,
+        scope=scope(),
+        citations=[citation()],
+    )
+    with pytest.raises(AskValidationError, match="internal citation alias"):
+        validate_ask_output(
+            AskModelOutput(
+                answer="The evidence is described by citation-1.",
+                citation_ids=["chunk:one"],
+            ),
+            authority,
+        )
+
+
 def test_bounded_authority_cannot_support_completeness_claim() -> None:
     authority = AskAuthority(
         answer_type=AskAnswerType.DOCUMENT_EVIDENCE,
@@ -351,7 +390,31 @@ def test_analytical_projection_survives_model_unavailability() -> None:
         target_document_id=uuid.UUID(int=2),
         source_year=2025,
         target_year=2026,
-        tables=[],
+        selected_table_item_id=uuid.UUID(int=20),
+        deterministic_summary="Two rows are in scope.",
+        tables=[
+            AskTableProjection(
+                table_item_id=uuid.UUID(int=20),
+                source_table_id=uuid.UUID(int=21),
+                target_table_id=uuid.UUID(int=22),
+                dimension_labels=["Entity"],
+                requested_metrics=["Metric A"],
+                available_metrics=[],
+                unavailable_metrics=["Metric A"],
+                deterministic_summary="Two rows are in scope.",
+                coverage=AskAnalysisCoverage(
+                    total_rows=2,
+                    matched_rows=2,
+                    returned_rows=0,
+                    omitted_rows=2,
+                    truncated=True,
+                    authoritative_cells=0,
+                    unavailable_cells=2,
+                ),
+                rows=[],
+                key_changes=[],
+            )
+        ],
     )
     authority = AskAuthority(
         answer_type=AskAnswerType.PAIRWISE_CHANGE,
