@@ -33,3 +33,12 @@ Status: **POST-POC / NON-BLOCKING FOR M5**
   recomputation cost or product requirements justify caching the deterministic output.
 - **M5-HARDEN-06 — Multi-report interpretation.** Add evidence-grounded AI interpretation of
   deterministic multi-edition results only as a post-POC layer; it must not become temporal authority.
+
+## v0.2 Ask Post-POC Hardening
+
+- **ASK-HARDEN-01 — Bounded synthesis compliance.** Improve local-model compliance for concise
+  document-evidence answers that currently degrade safely when the model introduces an unsupported
+  aggregate count; do not weaken citation or deterministic numeric authority.
+- **ASK-HARDEN-02 — Dense analytical synthesis.** Evaluate tighter analytical context selection or
+  model-output budgeting for broad structured comparisons that currently degrade safely when the
+  local model reaches its output-token limit; deterministic projections must remain primary.

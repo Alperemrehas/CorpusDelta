@@ -219,6 +219,43 @@ MILESTONE ROADMAP
 - M6 — Cumulative Event/Corpus Evolution and Final POC UI: COMPLETE FOR POC
   - M6.1 — Deterministic Family Evolution Integration: COMPLETE
   - M6.2 — Final POC UI + Runtime Acceptance: COMPLETE
+- v0.2 — Product Experience: COMPLETE
+  - v0.2.1 — Application Shell + Information Architecture: COMPLETE
+  - v0.2.2 — Grounded Ask CorpusDelta: COMPLETE
+  - v0.2.3 — Analytical Ask + Final Integration: COMPLETE
+
+V0.2.3 ANALYTICAL ASK
+
+Explicit two-edition analytical questions remain `PAIRWISE_CHANGE`. CorpusDelta projects the
+complete eligible READY M4 table/numeric population before applying independent response and model
+bounds. The read-only projection preserves dimension and metric identity, requested metric order,
+exact M4 values and deltas, canonical numeric displays, evidence ownership, and explicit unavailable
+states. Blank cells and missing M4 numeric items never become zero, unchanged claims, or newly
+calculated authority.
+
+Deterministic key changes rank existing absolute deltas only within the same metric. Evidence is
+canonically deduplicated by comparison, item, and evidence identity. The Ask workspace renders the
+projection as key changes, a paginated comparison table, an authority-only SVG chart, sources, and
+technical details. If bounded local-model synthesis is unavailable or fails strict validation, the
+same deterministic analytical result remains usable as `EVIDENCE_ONLY`. M4 remains pairwise
+numeric/table authority, and M5 remains multi-edition temporal authority.
+
+V0.2.2 GROUNDED ASK CORPUSDELTA
+
+`POST /api/ask` provides synchronous, non-persistent grounded questions over an explicit family,
+selected READY documents, or all READY documents. A conservative deterministic router selects
+document evidence, an existing READY M4 pairwise comparison, M5 temporal lineage, or an exact M5
+numeric series. Document questions combine bounded pgvector retrieval with existing structured
+table rows; responsibility and deadline questions therefore retain their authoritative headers,
+values, report identity, and pages.
+
+The local analysis model is only a bounded explanation layer. Model-visible short citation aliases
+map back to complete CorpusDelta authority, while validation enforces citation ownership, scope,
+pair/lineage identity, exact numeric-series values, lineage boundaries, and semantic-role-aware
+handling of section identifiers and dates. Model unavailability or invalid output returns inspectable
+deterministic facts and evidence as `EVIDENCE_ONLY`; it never initiates ingestion, comparison,
+interpretation, or another write. Raw semantic evidence search remains available in the Ask
+workspace.
 
 M5 DETERMINISTIC TEMPORAL LINEAGE
 

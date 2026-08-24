@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
+from corpusdelta.api.routes.ask import router as ask_router
 from corpusdelta.api.routes.comparisons import router as comparisons_router
 from corpusdelta.api.routes.documents import router as documents_router
 from corpusdelta.api.routes.embeddings import router as embeddings_router
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
     app.include_router(comparisons_router, prefix="/api")
     app.include_router(interpretations_router, prefix="/api")
     app.include_router(temporal_router, prefix="/api")
+    app.include_router(ask_router, prefix="/api")
 
     @app.exception_handler(SQLAlchemyError)
     def handle_database_error(_: Request, error: SQLAlchemyError) -> Response:

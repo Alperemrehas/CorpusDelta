@@ -1,0 +1,226 @@
+import uuid
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class AskScopeMode(StrEnum):
+    FAMILY = "FAMILY"
+    DOCUMENTS = "DOCUMENTS"
+    ALL_DOCUMENTS = "ALL_DOCUMENTS"
+
+
+class AskAnswerType(StrEnum):
+    DOCUMENT_EVIDENCE = "DOCUMENT_EVIDENCE"
+    PAIRWISE_CHANGE = "PAIRWISE_CHANGE"
+    TEMPORAL_EVOLUTION = "TEMPORAL_EVOLUTION"
+    NUMERIC_TEMPORAL = "NUMERIC_TEMPORAL"
+
+
+class AskStatus(StrEnum):
+    ANSWERED = "ANSWERED"
+    EVIDENCE_ONLY = "EVIDENCE_ONLY"
+    INSUFFICIENT_AUTHORITY = "INSUFFICIENT_AUTHORITY"
+
+
+class AskValidationState(StrEnum):
+    VALIDATED = "VALIDATED"
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+    VALIDATION_FAILED = "VALIDATION_FAILED"
+
+
+class AskAnalysisKind(StrEnum):
+    NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
+
+
+class AskMetricCellState(StrEnum):
+    AUTHORITATIVE_CHANGE = "AUTHORITATIVE_CHANGE"
+    NO_M4_NUMERIC_ITEM = "NO_M4_NUMERIC_ITEM"
+    BLANK_SOURCE = "BLANK_SOURCE"
+    BLANK_TARGET = "BLANK_TARGET"
+    MISSING_ROW = "MISSING_ROW"
+    METRIC_NOT_AVAILABLE = "METRIC_NOT_AVAILABLE"
+
+
+class AskPredicateOperator(StrEnum):
+    INCREASED = "INCREASED"
+    DECREASED = "DECREASED"
+
+
+class AskAnalyticalPredicate(BaseModel):
+    metric: str
+    operator: AskPredicateOperator
+
+
+class AskAnalyticalPredicateGroup(BaseModel):
+    alternatives: list[AskAnalyticalPredicate] = Field(min_length=1)
+
+
+class AskScope(BaseModel):
+    mode: AskScopeMode = AskScopeMode.FAMILY
+    family_key: str | None = None
+    document_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
+    years: list[int] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_mode(self) -> "AskScope":
+        self.years = sorted(set(self.years))
+        if any(year < 1000 or year > 9999 for year in self.years):
+            raise ValueError("scope years must be four-digit years")
+        if self.mode == AskScopeMode.FAMILY and not (self.family_key or "").strip():
+            raise ValueError("family_key is required for FAMILY scope")
+        if self.mode == AskScopeMode.DOCUMENTS and not self.document_ids:
+            raise ValueError("document_ids are required for DOCUMENTS scope")
+        return self
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=20_000)
+    scope: AskScope
+
+
+class AskResolvedScope(BaseModel):
+    mode: AskScopeMode
+    family_key: str | None
+    document_ids: list[uuid.UUID]
+    years: list[int]
+
+
+class AskCitation(BaseModel):
+    citation_id: str
+    authority_type: str
+    document_id: uuid.UUID | None = None
+    document_title: str | None = None
+    year: int | None = None
+    page_numbers: list[int] = Field(default_factory=list)
+    excerpt: str
+    section_title: str | None = None
+    table_id: uuid.UUID | None = None
+    comparison_id: uuid.UUID | None = None
+    comparison_item_id: uuid.UUID | None = None
+    evidence_id: uuid.UUID | None = None
+    lineage_id: str | None = None
+    numeric_series_id: str | None = None
+    structured_data: dict[str, Any] | None = None
+
+
+class AskDeterministicFact(BaseModel):
+    fact_id: str
+    fact_type: str
+    statement: str
+    value: str | None = None
+    unit: str | None = None
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskModelOutput(BaseModel):
+    answer: str = Field(min_length=1, max_length=12_000)
+    citation_ids: list[str] = Field(min_length=1, max_length=30)
+    limitations: list[str] = Field(default_factory=list, max_length=10)
+
+
+class AskValidation(BaseModel):
+    state: AskValidationState
+    technical_issues: list[str] = Field(default_factory=list)
+
+
+class AskAnalysisEvidenceReference(BaseModel):
+    evidence_id: uuid.UUID
+    side: str
+    document_id: uuid.UUID
+    page_numbers: list[int] = Field(default_factory=list)
+
+
+class AskMetricCell(BaseModel):
+    fact_id: str
+    state: AskMetricCellState
+    normalized_row_key: str
+    metric: str
+    source_raw: Any = None
+    target_raw: Any = None
+    source_value: str | None = None
+    target_value: str | None = None
+    absolute_delta: str | None = None
+    absolute_delta_display: str | None = None
+    relative_percentage_change: str | None = None
+    relative_percentage_change_display: str | None = None
+    percentage_point_delta: str | None = None
+    percentage_point_delta_display: str | None = None
+    numeric_kind: str | None = None
+    comparison_item_id: uuid.UUID | None = None
+    evidence: list[AskAnalysisEvidenceReference] = Field(default_factory=list)
+
+
+class AskAnalyticalRow(BaseModel):
+    normalized_key: str
+    display_label: str
+    metrics: list[AskMetricCell]
+
+
+class AskKeyChange(BaseModel):
+    fact_id: str
+    metric: str
+    normalized_row_key: str
+    display_label: str
+    source_value: str
+    target_value: str
+    absolute_delta: str
+    absolute_delta_display: str
+    relative_percentage_change_display: str | None = None
+    percentage_point_delta_display: str | None = None
+    direction: AskPredicateOperator
+    comparison_item_id: uuid.UUID
+
+
+class AskAnalysisCoverage(BaseModel):
+    total_rows: int
+    matched_rows: int
+    returned_rows: int
+    omitted_rows: int
+    truncated: bool
+    authoritative_cells: int
+    unavailable_cells: int
+    increase_counts: dict[str, int] = Field(default_factory=dict)
+    decrease_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class AskTableProjection(BaseModel):
+    table_item_id: uuid.UUID
+    source_table_id: uuid.UUID
+    target_table_id: uuid.UUID
+    dimension_labels: list[str]
+    requested_metrics: list[str]
+    available_metrics: list[str]
+    unavailable_metrics: list[str]
+    predicate_groups: list[AskAnalyticalPredicateGroup] = Field(default_factory=list)
+    citation_ids: list[str] = Field(default_factory=list)
+    deterministic_summary: str
+    coverage: AskAnalysisCoverage
+    rows: list[AskAnalyticalRow]
+    key_changes: list[AskKeyChange]
+
+
+class AskNumericTableAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.NUMERIC_TABLE_COMPARISON
+    comparison_id: uuid.UUID
+    source_document_id: uuid.UUID
+    target_document_id: uuid.UUID
+    source_year: int
+    target_year: int
+    selected_table_item_id: uuid.UUID
+    deterministic_summary: str
+    tables: list[AskTableProjection]
+
+
+class AskResponse(BaseModel):
+    status: AskStatus
+    answer_type: AskAnswerType
+    answer: str | None
+    scope: AskResolvedScope
+    citations: list[AskCitation]
+    deterministic_facts: list[AskDeterministicFact]
+    supporting_evidence: list[AskCitation]
+    limitations: list[str]
+    validation: AskValidation
+    analysis: AskNumericTableAnalysis | None = None

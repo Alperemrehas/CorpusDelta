@@ -155,7 +155,7 @@ function GenerationProgress({ status }: { status: InterpretationStatusResponse }
           />
         </div>
       )}
-      {generation.error_message && <p className="mt-2 text-xs text-rose-200">{generation.error_message}</p>}
+      {generation.error_message && <div className="mt-3 rounded-lg border border-amber-900/70 bg-amber-950/20 p-3"><p className="text-sm text-amber-100">AI analysis could not be fully validated. Deterministic findings and evidence remain available.</p><details className="mt-2"><summary className="cursor-pointer text-xs text-slate-400">Technical details</summary><p className="mt-2 whitespace-pre-wrap font-mono text-xs text-rose-200">{generation.error_message}</p></details></div>}
     </div>
   )
 }
