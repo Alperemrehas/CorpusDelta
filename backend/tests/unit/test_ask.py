@@ -116,6 +116,20 @@ def citation(
             AskAnswerType.NUMERIC_TEMPORAL,
         ),
         (
+            "Did Entity A Metric A consistently increase across the available editions?",
+            [],
+            [2024, 2025, 2026],
+            ["Entity A Metric A"],
+            AskAnswerType.NUMERIC_TEMPORAL,
+        ),
+        (
+            "How did Outcome A evolve for Entity A across the available editions?",
+            [],
+            [2024, 2025, 2026],
+            ["Entity A Outcome A"],
+            AskAnswerType.NUMERIC_TEMPORAL,
+        ),
+        (
             "What was the completion rate?",
             [],
             [2024, 2025, 2026],

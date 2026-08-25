@@ -32,6 +32,7 @@ class AskValidationState(StrEnum):
 
 class AskAnalysisKind(StrEnum):
     NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
+    MULTI_EDITION_NUMERIC_ANALYSIS = "MULTI_EDITION_NUMERIC_ANALYSIS"
 
 
 class AskMetricCellState(StrEnum):
@@ -213,6 +214,64 @@ class AskNumericTableAnalysis(BaseModel):
     tables: list[AskTableProjection]
 
 
+class AskTemporalNumericPoint(BaseModel):
+    document_id: uuid.UUID
+    year: int
+    table_id: uuid.UUID
+    value: str
+    raw_value: Any = None
+    numeric_kind: str
+    comparison_id: uuid.UUID
+    comparison_item_id: uuid.UUID
+    evidence: list[AskAnalysisEvidenceReference] = Field(default_factory=list)
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalNumericSegment(BaseModel):
+    series_id: str
+    normalized_row_key: str
+    normalized_column: str
+    first_year: int
+    last_year: int
+    trend: str
+    numeric_kind: str
+    points: list[AskTemporalNumericPoint]
+
+
+class AskTemporalBoundary(BaseModel):
+    break_type: str
+    source_year: int
+    target_year: int
+    reason: str
+    comparison_id: uuid.UUID | None = None
+    comparison_item_id: uuid.UUID | None = None
+    evidence_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class AskTemporalCoverage(BaseModel):
+    editions_in_scope: list[int]
+    editions_represented: list[int]
+    missing_editions: list[int]
+    segment_count: int
+    continuity_complete: bool
+
+
+class AskMultiEditionNumericAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_NUMERIC_ANALYSIS
+    family_key: str
+    entity_label: str
+    metric_label: str
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalCoverage
+    segments: list[AskTemporalNumericSegment]
+    boundaries: list[AskTemporalBoundary] = Field(default_factory=list)
+
+
 class AskResponse(BaseModel):
     status: AskStatus
     answer_type: AskAnswerType
@@ -223,4 +282,4 @@ class AskResponse(BaseModel):
     supporting_evidence: list[AskCitation]
     limitations: list[str]
     validation: AskValidation
-    analysis: AskNumericTableAnalysis | None = None
+    analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | None = None

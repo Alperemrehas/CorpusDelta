@@ -129,6 +129,62 @@ export interface AskNumericTableAnalysis {
   tables: AskTableProjection[]
 }
 
+export interface AskTemporalNumericPoint {
+  document_id: string
+  year: number
+  table_id: string
+  value: string
+  raw_value: unknown
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  comparison_id: string
+  comparison_item_id: string
+  evidence: AskAnalysisEvidenceReference[]
+  citation_ids: string[]
+}
+
+export interface AskTemporalNumericSegment {
+  series_id: string
+  normalized_row_key: string
+  normalized_column: string
+  first_year: number
+  last_year: number
+  trend: 'INCREASING' | 'DECREASING' | 'REVERSAL' | 'INDETERMINATE'
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  points: AskTemporalNumericPoint[]
+}
+
+export interface AskTemporalBoundary {
+  break_type: string
+  source_year: number
+  target_year: number
+  reason: string
+  comparison_id: string | null
+  comparison_item_id: string | null
+  evidence_ids: string[]
+}
+
+export interface AskMultiEditionNumericAnalysis {
+  kind: 'MULTI_EDITION_NUMERIC_ANALYSIS'
+  family_key: string
+  entity_label: string
+  metric_label: string
+  temporal_plan_version: number
+  temporal_plan_fingerprint: string
+  temporal_lineage_version: number
+  temporal_lineage_fingerprint: string
+  deterministic_summary: string
+  citation_ids: string[]
+  coverage: {
+    editions_in_scope: number[]
+    editions_represented: number[]
+    missing_editions: number[]
+    segment_count: number
+    continuity_complete: boolean
+  }
+  segments: AskTemporalNumericSegment[]
+  boundaries: AskTemporalBoundary[]
+}
+
 export interface AskResponse {
   status: AskStatus
   answer_type: AskAnswerType
@@ -139,7 +195,7 @@ export interface AskResponse {
   supporting_evidence: AskCitation[]
   limitations: string[]
   validation: { state: 'VALIDATED' | 'MODEL_UNAVAILABLE' | 'VALIDATION_FAILED'; technical_issues: string[] }
-  analysis: AskNumericTableAnalysis | null
+  analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | null
 }
 
 export async function askCorpusDelta(request: {
