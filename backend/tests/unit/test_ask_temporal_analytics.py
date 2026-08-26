@@ -16,6 +16,7 @@ from corpusdelta.schemas.ask import (
     AskScopeMode,
     AskStatus,
     AskTemporalPattern,
+    AskTemporalRankingIntent,
     AskValidationState,
 )
 from corpusdelta.schemas.temporal_analysis import FamilyTemporalAnalysis
@@ -40,6 +41,7 @@ from corpusdelta.services.ask_temporal_analytics import (
     resolve_numeric_series,
     resolve_pattern_metric,
     resolve_temporal_pattern,
+    resolve_temporal_ranking,
 )
 
 
@@ -529,6 +531,223 @@ def test_pattern_model_bound_does_not_reduce_deterministic_projection() -> None:
     assert analysis.coverage.matched_identities == 2  # type: ignore[union-attr]
     assert len(analysis.matches) == 2  # type: ignore[union-attr]
     assert len(packet["matches"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        (
+            "Which entities had the largest increase for Metric A?",
+            AskTemporalRankingIntent.LARGEST_INCREASE,
+        ),
+        (
+            "Which entities had the biggest increase for Metric A?",
+            AskTemporalRankingIntent.LARGEST_INCREASE,
+        ),
+        (
+            "Which entities had the largest decrease for Metric A?",
+            AskTemporalRankingIntent.LARGEST_DECREASE,
+        ),
+        (
+            "Which entities had the biggest decrease for Metric A?",
+            AskTemporalRankingIntent.LARGEST_DECREASE,
+        ),
+        (
+            "Which entities changed most for Metric A?",
+            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
+        ),
+        (
+            "Which entities changed the most in Metric A across the available editions?",
+            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
+        ),
+        (
+            "Which entities had the largest change in Metric A?",
+            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
+        ),
+        (
+            "Which entities had the biggest change in Metric A?",
+            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
+        ),
+        (
+            "Which entities increased the most in Metric A?",
+            AskTemporalRankingIntent.LARGEST_INCREASE,
+        ),
+        (
+            "Which entities decreased the most in Metric A?",
+            AskTemporalRankingIntent.LARGEST_DECREASE,
+        ),
+    ],
+)
+def test_ranking_resolver_is_bounded_and_conflicts_fail_closed(
+    question: str, expected: AskTemporalRankingIntent
+) -> None:
+    assert resolve_temporal_ranking(question).intent == expected
+    conflict = resolve_temporal_ranking(
+        "Which entities had the largest increase and largest decrease for Metric A?"
+    )
+    assert conflict.intent is None
+    assert conflict.invalid is True
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected"),
+    [
+        (AskTemporalRankingIntent.LARGEST_INCREASE, ["entity b", "entity a"]),
+        (AskTemporalRankingIntent.LARGEST_DECREASE, ["entity c"]),
+        (AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE, ["entity c", "entity b", "entity a"]),
+    ],
+)
+def test_ranking_uses_exact_first_latest_delta_and_stable_order(
+    intent: AskTemporalRankingIntent, expected: list[str]
+) -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    bigger = renamed_series(
+        first,
+        identity="b",
+        row="entity b",
+        column="metric a",
+        points=tuple(
+            point.model_copy(update={"value": value, "raw_value": value})
+            for point, value in zip(first.points, ("10", "20", "30"), strict=True)
+        ),
+    )
+    decrease = renamed_series(
+        first,
+        identity="c",
+        row="entity c",
+        column="metric a",
+        trend=NumericTrend.DECREASING,
+        points=tuple(
+            point.model_copy(update={"value": value, "raw_value": value})
+            for point, value in zip(first.points, ("40", "20", "5"), strict=True)
+        ),
+    )
+    temporal = with_series(temporal, decrease, bigger, first)
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_ranking(
+        MagicMock(spec=Session),
+        temporal,
+        intent,
+        "Which entities changed most for Metric A across editions?",
+        documents,
+        max_rows=25,  # type: ignore[arg-type]
+    )
+    assert result is not None
+    analysis = result.analysis
+    assert analysis.kind == "MULTI_EDITION_CHANGE_RANKING"
+    assert [match.entity_label for match in analysis.matches] == expected  # type: ignore[union-attr]
+    identity_word = "identity" if len(expected) == 1 else "identities"
+    assert analysis.deterministic_summary == (  # type: ignore[union-attr]
+        f"CorpusDelta ranked {len(expected)} complete authoritative {identity_word} "
+        f"for metric a by {intent}."
+    )
+    if intent == AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE:
+        assert analysis.matches[0].signed_delta == "-35"  # type: ignore[union-attr]
+        assert analysis.matches[0].absolute_delta == "35"  # type: ignore[union-attr]
+    assert all(point.evidence for match in analysis.matches for point in match.segment.points)  # type: ignore[union-attr]
+
+
+def test_ranking_counts_complete_population_before_bounds_and_formats_percent_points() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    percent = renamed_series(
+        first,
+        identity="b",
+        row="entity b",
+        column="metric a",
+        points=tuple(
+            point.model_copy(update={"kind": NumericPointKind.PERCENT}) for point in first.points
+        ),
+    )
+    temporal = with_series(
+        temporal, percent, renamed_series(percent, identity="c", row="entity c", column="metric a")
+    )
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_ranking(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalRankingIntent.LARGEST_INCREASE,
+        "Which entities had the largest increase for Metric A across editions?",
+        documents,
+        max_rows=1,  # type: ignore[arg-type]
+    )
+    assert result is not None
+    analysis = result.analysis
+    assert analysis.coverage.ranked_identities == 2  # type: ignore[union-attr]
+    assert analysis.coverage.returned_identities == 1  # type: ignore[union-attr]
+    assert analysis.coverage.truncated is True  # type: ignore[union-attr]
+    assert analysis.matches[0].signed_delta_display == "10.00 percentage points"  # type: ignore[union-attr]
+
+
+def test_ranking_requires_one_explicit_unique_metric() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    temporal = with_series(
+        temporal,
+        first,
+        renamed_series(first, identity="b", row="entity b", column="metric b"),
+    )
+    service = AskTemporalAnalyticsService(repository_factory=lambda _session: repository)
+    assert (
+        service.build_ranking(
+            MagicMock(spec=Session),
+            temporal,
+            AskTemporalRankingIntent.LARGEST_INCREASE,
+            "Which entities had the largest increase across the available editions?",
+            documents,  # type: ignore[arg-type]
+            max_rows=25,
+        )
+        is None
+    )
+    assert (
+        service.build_ranking(
+            MagicMock(spec=Session),
+            temporal,
+            AskTemporalRankingIntent.LARGEST_INCREASE,
+            "Which entities had the largest increase for Metric A and Metric B across editions?",
+            documents,  # type: ignore[arg-type]
+            max_rows=25,
+        )
+        is None
+    )
+
+
+def test_ranking_validation_rejects_an_opposite_signed_derived_change() -> None:
+    temporal, repository, documents = temporal_fixture(("40", "20", "5"), NumericTrend.DECREASING)
+    projection = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_ranking(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
+        "Which entities changed most for Metric A across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert projection is not None
+    authority_value = AskAuthority(
+        answer_type=AskAnswerType.NUMERIC_TEMPORAL,
+        scope=AskResolvedScope(
+            mode=AskScopeMode.FAMILY,
+            family_key="annual_report",
+            document_ids=list(documents),
+            years=[2024, 2025, 2026],
+        ),
+        citations=projection.citations,
+        facts=projection.facts,
+        analysis=projection.analysis,
+    )
+    with pytest.raises(AskValidationError, match="unsupported derived temporal change"):
+        validate_ask_output(
+            AskModelOutput(
+                answer="Entity A changed +35 across the scoped editions.",
+                citation_ids=[projection.citations[0].citation_id],
+            ),
+            authority_value,
+        )
 
 
 @pytest.mark.parametrize(

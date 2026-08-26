@@ -34,12 +34,19 @@ class AskAnalysisKind(StrEnum):
     NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
     MULTI_EDITION_NUMERIC_ANALYSIS = "MULTI_EDITION_NUMERIC_ANALYSIS"
     MULTI_EDITION_PATTERN_ANALYSIS = "MULTI_EDITION_PATTERN_ANALYSIS"
+    MULTI_EDITION_CHANGE_RANKING = "MULTI_EDITION_CHANGE_RANKING"
 
 
 class AskTemporalPattern(StrEnum):
     CONSISTENTLY_INCREASING = "CONSISTENTLY_INCREASING"
     CONSISTENTLY_DECREASING = "CONSISTENTLY_DECREASING"
     REVERSAL = "REVERSAL"
+
+
+class AskTemporalRankingIntent(StrEnum):
+    LARGEST_INCREASE = "LARGEST_INCREASE"
+    LARGEST_DECREASE = "LARGEST_DECREASE"
+    LARGEST_ABSOLUTE_CHANGE = "LARGEST_ABSOLUTE_CHANGE"
 
 
 class AskMetricCellState(StrEnum):
@@ -316,6 +323,54 @@ class AskMultiEditionPatternAnalysis(BaseModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+class AskTemporalRankingMatch(BaseModel):
+    rank: int
+    entity_label: str
+    metric_label: str
+    first_year: int
+    latest_year: int
+    first_value: str
+    latest_value: str
+    signed_delta: str
+    signed_delta_display: str
+    absolute_delta: str
+    absolute_delta_display: str
+    numeric_kind: str
+    trend: str
+    coverage: AskTemporalCoverage
+    segment: AskTemporalNumericSegment
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalRankingCoverage(BaseModel):
+    editions_in_scope: list[int]
+    total_series: int
+    grouped_identities: int
+    eligible_continuous_identities: int
+    ranked_identities: int
+    returned_identities: int
+    omitted_identities: int
+    truncated: bool
+    excluded_discontinuous_or_incomplete: int
+    excluded_invalid_numeric: int
+
+
+class AskMultiEditionChangeRankingAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_CHANGE_RANKING
+    family_key: str
+    ranking_intent: AskTemporalRankingIntent
+    metric_label: str
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalRankingCoverage
+    matches: list[AskTemporalRankingMatch]
+    limitations: list[str] = Field(default_factory=list)
+
+
 class AskResponse(BaseModel):
     status: AskStatus
     answer_type: AskAnswerType
@@ -328,6 +383,7 @@ class AskResponse(BaseModel):
     validation: AskValidation
     analysis: (
         AskNumericTableAnalysis
+        | AskMultiEditionChangeRankingAnalysis
         | AskMultiEditionNumericAnalysis
         | AskMultiEditionPatternAnalysis
         | None

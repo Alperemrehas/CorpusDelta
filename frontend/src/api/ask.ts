@@ -222,6 +222,54 @@ export interface AskMultiEditionPatternAnalysis {
   limitations: string[]
 }
 
+export type AskTemporalRankingIntent = 'LARGEST_INCREASE' | 'LARGEST_DECREASE' | 'LARGEST_ABSOLUTE_CHANGE'
+
+export interface AskTemporalRankingMatch {
+  rank: number
+  entity_label: string
+  metric_label: string
+  first_year: number
+  latest_year: number
+  first_value: string
+  latest_value: string
+  signed_delta: string
+  signed_delta_display: string
+  absolute_delta: string
+  absolute_delta_display: string
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  trend: 'INCREASING' | 'DECREASING' | 'REVERSAL' | 'INDETERMINATE'
+  coverage: AskMultiEditionNumericAnalysis['coverage']
+  segment: AskTemporalNumericSegment
+  citation_ids: string[]
+}
+
+export interface AskMultiEditionChangeRankingAnalysis {
+  kind: 'MULTI_EDITION_CHANGE_RANKING'
+  family_key: string
+  ranking_intent: AskTemporalRankingIntent
+  metric_label: string
+  temporal_plan_version: number
+  temporal_plan_fingerprint: string
+  temporal_lineage_version: number
+  temporal_lineage_fingerprint: string
+  deterministic_summary: string
+  citation_ids: string[]
+  coverage: {
+    editions_in_scope: number[]
+    total_series: number
+    grouped_identities: number
+    eligible_continuous_identities: number
+    ranked_identities: number
+    returned_identities: number
+    omitted_identities: number
+    truncated: boolean
+    excluded_discontinuous_or_incomplete: number
+    excluded_invalid_numeric: number
+  }
+  matches: AskTemporalRankingMatch[]
+  limitations: string[]
+}
+
 export interface AskResponse {
   status: AskStatus
   answer_type: AskAnswerType
@@ -232,7 +280,7 @@ export interface AskResponse {
   supporting_evidence: AskCitation[]
   limitations: string[]
   validation: { state: 'VALIDATED' | 'MODEL_UNAVAILABLE' | 'VALIDATION_FAILED'; technical_issues: string[] }
-  analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis | null
+  analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis | AskMultiEditionChangeRankingAnalysis | null
 }
 
 export async function askCorpusDelta(request: {

@@ -3,6 +3,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from corpusdelta.schemas.ask import (
     AskAnalysisEvidenceReference,
     AskCitation,
     AskDeterministicFact,
+    AskMultiEditionChangeRankingAnalysis,
     AskMultiEditionNumericAnalysis,
     AskMultiEditionPatternAnalysis,
     AskTemporalBoundary,
@@ -23,9 +25,18 @@ from corpusdelta.schemas.ask import (
     AskTemporalPattern,
     AskTemporalPatternCoverage,
     AskTemporalPatternMatch,
+    AskTemporalRankingCoverage,
+    AskTemporalRankingIntent,
+    AskTemporalRankingMatch,
 )
 from corpusdelta.schemas.temporal_analysis import FamilyTemporalAnalysis
 from corpusdelta.schemas.temporal_lineage import NumericTemporalSeries, NumericTrend
+from corpusdelta.services.interpretation_numeric_policy import (
+    NumericKind as PresentationNumericKind,
+)
+from corpusdelta.services.interpretation_numeric_policy import (
+    render_authoritative_numeric_value,
+)
 
 
 class _TemporalAskRepository(Protocol):
@@ -34,7 +45,11 @@ class _TemporalAskRepository(Protocol):
 
 @dataclass(frozen=True)
 class AskTemporalProjectionResult:
-    analysis: AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis
+    analysis: (
+        AskMultiEditionNumericAnalysis
+        | AskMultiEditionPatternAnalysis
+        | AskMultiEditionChangeRankingAnalysis
+    )
     citations: list[AskCitation]
     facts: list[AskDeterministicFact]
     limitations: list[str]
@@ -56,6 +71,12 @@ class ResolvedTemporalPattern:
 @dataclass(frozen=True)
 class ResolvedPatternMetric:
     metric: str | None
+    invalid: bool = False
+
+
+@dataclass(frozen=True)
+class ResolvedTemporalRanking:
+    intent: AskTemporalRankingIntent | None
     invalid: bool = False
 
 
@@ -130,6 +151,44 @@ def resolve_temporal_pattern(question: str) -> ResolvedTemporalPattern:
     if len(matches) > 1:
         return ResolvedTemporalPattern(pattern=None, invalid=True)
     return ResolvedTemporalPattern(pattern=matches[0] if matches else None)
+
+
+def resolve_temporal_ranking(question: str) -> ResolvedTemporalRanking:
+    """Resolve only bounded same-metric first-to-latest ranking intents."""
+    normalized = _normalized(question)
+    increase = bool(
+        re.search(
+            r"\b(?:(?:largest|biggest|greatest)\s+increase|increased\s+the\s+most)\b", normalized
+        )
+    )
+    decrease = bool(
+        re.search(
+            r"\b(?:(?:largest|biggest|greatest)\s+decrease|decreased\s+the\s+most)\b", normalized
+        )
+    )
+    absolute = bool(
+        re.search(
+            r"\b(?:changed\s+(?:the\s+)?most|largest\s+change|biggest\s+change|greatest\s+change)\b",
+            normalized,
+        )
+    )
+    matches = [
+        intent
+        for intent, matched in (
+            (AskTemporalRankingIntent.LARGEST_INCREASE, increase),
+            (AskTemporalRankingIntent.LARGEST_DECREASE, decrease),
+            (AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE, absolute),
+        )
+        if matched
+    ]
+    if len(matches) > 1:
+        return ResolvedTemporalRanking(intent=None, invalid=True)
+    unsupported = bool(
+        re.search(r"\b(?:cagr|growth rate|percentage ranking|average annual)\b", normalized)
+    )
+    if unsupported and re.search(r"\b(?:largest|biggest|greatest|rank|ranking|most)\b", normalized):
+        return ResolvedTemporalRanking(intent=None, invalid=True)
+    return ResolvedTemporalRanking(intent=matches[0] if matches else None)
 
 
 def resolve_pattern_metric(
@@ -529,6 +588,198 @@ class AskTemporalAnalyticsService:
             facts=facts,
             limitations=limitations,
         )
+
+    def build_ranking(
+        self,
+        session: Session,
+        temporal: FamilyTemporalAnalysis,
+        ranking: AskTemporalRankingIntent,
+        question: str,
+        documents: dict[uuid.UUID, Document],
+        *,
+        max_rows: int,
+    ) -> AskTemporalProjectionResult | None:
+        all_series = temporal.lineage.numeric_series
+        metric = resolve_pattern_metric(question, all_series)
+        if metric.invalid or metric.metric is None:
+            return None
+        population = tuple(item for item in all_series if item.normalized_column == metric.metric)
+        grouped: dict[tuple[str, str], list[NumericTemporalSeries]] = {}
+        for item in population:
+            grouped.setdefault((item.normalized_row_key, item.normalized_column), []).append(item)
+        scoped_years = [edition.year for edition in temporal.timeline.editions]
+        eligible: list[tuple[NumericTemporalSeries, Decimal]] = []
+        excluded_continuity = 0
+        excluded_numeric = 0
+        for identity in sorted(grouped):
+            identity_segments = grouped[identity]
+            if len(identity_segments) != 1 or not self._pattern_segment_complete(
+                identity_segments[0], scoped_years, temporal
+            ):
+                excluded_continuity += 1
+                continue
+            segment = identity_segments[0]
+            if segment.points[0].kind != segment.points[-1].kind:
+                excluded_numeric += 1
+                continue
+            try:
+                first = Decimal(segment.points[0].value)
+                latest = Decimal(segment.points[-1].value)
+            except InvalidOperation:
+                excluded_numeric += 1
+                continue
+            if not first.is_finite() or not latest.is_finite():
+                excluded_numeric += 1
+                continue
+            eligible.append((segment, latest - first))
+
+        ranked = [
+            value
+            for value in eligible
+            if ranking == AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE
+            or (ranking == AskTemporalRankingIntent.LARGEST_INCREASE and value[1] > 0)
+            or (ranking == AskTemporalRankingIntent.LARGEST_DECREASE and value[1] < 0)
+        ]
+        if ranking == AskTemporalRankingIntent.LARGEST_INCREASE:
+            ranked.sort(key=lambda value: (-value[1], *self._ranking_tie_key(value[0])))
+        elif ranking == AskTemporalRankingIntent.LARGEST_DECREASE:
+            ranked.sort(key=lambda value: (value[1], *self._ranking_tie_key(value[0])))
+        else:
+            ranked.sort(key=lambda value: (-abs(value[1]), *self._ranking_tie_key(value[0])))
+
+        citations: list[AskCitation] = []
+        facts: list[AskDeterministicFact] = []
+        matches: list[AskTemporalRankingMatch] = []
+        for rank, (item, delta) in enumerate(ranked[:max_rows], start=1):
+            projection = self.build(
+                session,
+                temporal,
+                question,
+                documents,
+                resolution=ResolvedNumericSeries(
+                    normalized_row_key=item.normalized_row_key,
+                    normalized_column=item.normalized_column,
+                    series=(item,),
+                ),
+            )
+            if projection is None or not isinstance(
+                projection.analysis, AskMultiEditionNumericAnalysis
+            ):
+                continue
+            projected_segment = projection.analysis.segments[0]
+            signed_display, absolute_display = self._ranking_displays(
+                delta, projected_segment.numeric_kind
+            )
+            matches.append(
+                AskTemporalRankingMatch(
+                    rank=rank,
+                    entity_label=item.normalized_row_key,
+                    metric_label=item.normalized_column,
+                    first_year=projected_segment.first_year,
+                    latest_year=projected_segment.last_year,
+                    first_value=projected_segment.points[0].value,
+                    latest_value=projected_segment.points[-1].value,
+                    signed_delta=str(delta),
+                    signed_delta_display=signed_display,
+                    absolute_delta=str(abs(delta)),
+                    absolute_delta_display=absolute_display,
+                    numeric_kind=projected_segment.numeric_kind,
+                    trend=projected_segment.trend,
+                    coverage=projection.analysis.coverage,
+                    segment=projected_segment,
+                    citation_ids=projection.analysis.citation_ids,
+                )
+            )
+            citations.extend(projection.citations)
+            facts.extend(projection.facts)
+            facts.append(
+                AskDeterministicFact(
+                    fact_id=f"ranking-change:{item.series_id}",
+                    fact_type="TEMPORAL_DERIVED_CHANGE",
+                    statement=(
+                        f"{item.normalized_row_key} · {item.normalized_column} changed from "
+                        f"{projected_segment.points[0].value} to "
+                        f"{projected_segment.points[-1].value}; the supplied "
+                        f"first-to-latest change is {signed_display}."
+                    ),
+                    value=str(delta),
+                    unit=(
+                        "percentage points" if projected_segment.numeric_kind == "PERCENT" else None
+                    ),
+                    citation_ids=projection.analysis.citation_ids,
+                )
+            )
+        omitted = len(ranked) - len(matches)
+        limitations: list[str] = []
+        if excluded_continuity:
+            limitations.append(
+                f"{excluded_continuity} identity or identities were excluded because complete "
+                "deterministic continuity across every scoped edition was unavailable."
+            )
+        if excluded_numeric:
+            limitations.append(
+                f"{excluded_numeric} identity or identities were excluded because comparable "
+                "finite first and latest numeric values were unavailable."
+            )
+        if omitted:
+            limitations.append(
+                "The response is bounded after complete deterministic ranking; "
+                f"{omitted} ranked identity or identities are omitted from this projection."
+            )
+        identity_word = "identity" if len(ranked) == 1 else "identities"
+        summary = (
+            f"CorpusDelta ranked {len(ranked)} complete authoritative {identity_word} "
+            f"for {metric.metric} by {ranking}."
+        )
+        citation_ids = list(dict.fromkeys(item.citation_id for item in citations))
+        analysis = AskMultiEditionChangeRankingAnalysis(
+            family_key=temporal.family_key,
+            ranking_intent=ranking,
+            metric_label=metric.metric,
+            temporal_plan_version=temporal.timeline.temporal_plan_version,
+            temporal_plan_fingerprint=temporal.timeline.temporal_plan_fingerprint,
+            temporal_lineage_version=temporal.lineage.temporal_lineage_version,
+            temporal_lineage_fingerprint=temporal.lineage.temporal_lineage_fingerprint,
+            deterministic_summary=summary,
+            citation_ids=citation_ids,
+            coverage=AskTemporalRankingCoverage(
+                editions_in_scope=scoped_years,
+                total_series=len(all_series),
+                grouped_identities=len(grouped),
+                eligible_continuous_identities=len(eligible),
+                ranked_identities=len(ranked),
+                returned_identities=len(matches),
+                omitted_identities=omitted,
+                truncated=omitted > 0,
+                excluded_discontinuous_or_incomplete=excluded_continuity,
+                excluded_invalid_numeric=excluded_numeric,
+            ),
+            matches=matches,
+            limitations=limitations,
+        )
+        return AskTemporalProjectionResult(
+            analysis=analysis,
+            citations=list({item.citation_id: item for item in citations}.values()),
+            facts=facts,
+            limitations=limitations,
+        )
+
+    @staticmethod
+    def _ranking_tie_key(series: NumericTemporalSeries) -> tuple[str, int, str]:
+        return series.normalized_row_key, series.points[0].year, series.series_id
+
+    @staticmethod
+    def _ranking_displays(delta: Decimal, numeric_kind: str) -> tuple[str, str]:
+        if numeric_kind == "PERCENT":
+            signed = render_authoritative_numeric_value(
+                str(delta), PresentationNumericKind.PERCENTAGE_POINT
+            ).display
+            absolute = render_authoritative_numeric_value(
+                str(abs(delta)), PresentationNumericKind.PERCENTAGE_POINT
+            ).display
+            return signed, absolute
+        signed = f"+{delta}" if delta > 0 else str(delta)
+        return signed, str(abs(delta))
 
     @staticmethod
     def _pattern_segment_complete(

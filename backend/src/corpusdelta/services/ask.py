@@ -20,6 +20,7 @@ from corpusdelta.schemas.ask import (
     AskCitation,
     AskDeterministicFact,
     AskModelOutput,
+    AskMultiEditionChangeRankingAnalysis,
     AskMultiEditionNumericAnalysis,
     AskMultiEditionPatternAnalysis,
     AskNumericTableAnalysis,
@@ -43,9 +44,11 @@ from corpusdelta.services.ask_temporal_analytics import (
     AskTemporalAnalyticsService,
     ResolvedNumericSeries,
     ResolvedTemporalPattern,
+    ResolvedTemporalRanking,
     has_numeric_series_overlap,
     resolve_numeric_series,
     resolve_temporal_pattern,
+    resolve_temporal_ranking,
 )
 from corpusdelta.services.embeddings import (
     EmbeddingError,
@@ -60,6 +63,7 @@ _WORD = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 _NUMBER = re.compile(
     r"(?<![A-Za-z0-9])\d+(?:[./-]\d+)+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d+(?:\.\d+)?%?(?![A-Za-z0-9])"
 )
+_SIGNED_CHANGE = re.compile(r"(?<![\w.])[+-]\d+(?:\.\d+)?(?:\s+percentage points)?", re.I)
 _STOP = {
     "the",
     "a",
@@ -181,6 +185,7 @@ class AskAuthority:
     limitations: list[str] = field(default_factory=list)
     analysis: (
         AskNumericTableAnalysis
+        | AskMultiEditionChangeRankingAnalysis
         | AskMultiEditionNumericAnalysis
         | AskMultiEditionPatternAnalysis
         | None
@@ -204,6 +209,7 @@ def route_question(
     numeric_series_resolved: bool | None = None,
     targeted_numeric_temporal: bool | None = None,
     temporal_pattern_requested: bool = False,
+    temporal_ranking_requested: bool = False,
 ) -> AskAnswerType:
     words = {word.casefold() for word in _WORD.findall(question)}
     years_in_question = {int(value) for value in re.findall(r"\b(?:19|20)\d{2}\b", question)}
@@ -226,7 +232,8 @@ def route_question(
     if words & (_CHANGE | _PAIRWISE_ANALYTICAL) and len(effective_years) == 2:
         return AskAnswerType.PAIRWISE_CHANGE
     if len(effective_years) >= 3 and (
-        temporal_pattern_requested
+        temporal_ranking_requested
+        or temporal_pattern_requested
         or (numeric_match and words & _TEMPORAL_NUMERIC)
         or targeted_numeric_temporal is True
     ):
@@ -301,8 +308,16 @@ def validate_ask_output(output: AskModelOutput, authority: AskAuthority) -> AskM
         allowed_metric_values = {
             fact.value
             for fact in authority.facts
-            if fact.fact_type == "NUMERIC_POINT" and fact.value is not None
+            if fact.fact_type in {"NUMERIC_POINT", "TEMPORAL_DERIVED_CHANGE"}
+            and fact.value is not None
         }
+        if isinstance(authority.analysis, AskMultiEditionChangeRankingAnalysis):
+            allowed_metric_values.update(
+                token.removesuffix("%")
+                for fact in authority.facts
+                if fact.fact_type == "TEMPORAL_DERIVED_CHANGE"
+                for token in _NUMBER.findall(fact.statement)
+            )
         for token in _NUMBER.findall(output.answer):
             plain = token.removesuffix("%")
             if (
@@ -312,6 +327,22 @@ def validate_ask_output(output: AskModelOutput, authority: AskAuthority) -> AskM
                 and plain not in allowed_metric_values
             ):
                 issues.append(f"unsupported numeric temporal metric {token!r}")
+        if isinstance(authority.analysis, AskMultiEditionChangeRankingAnalysis):
+            allowed_signed_changes = {
+                value
+                for match in authority.analysis.matches
+                for value in (
+                    match.signed_delta_display.casefold(),
+                    (
+                        f"+{match.signed_delta}"
+                        if not match.signed_delta.startswith("-")
+                        else match.signed_delta
+                    ),
+                )
+            }
+            for token in _SIGNED_CHANGE.findall(output.answer):
+                if token.casefold() not in allowed_signed_changes:
+                    issues.append(f"unsupported derived temporal change {token!r}")
         temporal_analysis = (
             authority.analysis
             if isinstance(authority.analysis, AskMultiEditionNumericAnalysis)
@@ -412,6 +443,7 @@ class AskService:
             else None
         )
         pattern_resolution = resolve_temporal_pattern(request.question)
+        ranking_resolution = resolve_temporal_ranking(request.question)
         words = {word.casefold() for word in _WORD.findall(request.question)}
         targeted_numeric_temporal = bool(
             temporal
@@ -433,6 +465,9 @@ class AskService:
             temporal_pattern_requested=(
                 pattern_resolution.pattern is not None or pattern_resolution.invalid
             ),
+            temporal_ranking_requested=(
+                ranking_resolution.intent is not None or ranking_resolution.invalid
+            ),
         )
         authority = AskAuthority(answer_type=answer_type, scope=scope)
         if answer_type == AskAnswerType.PAIRWISE_CHANGE:
@@ -447,6 +482,7 @@ class AskService:
                 authority,
                 resolution=resolution,
                 pattern_resolution=pattern_resolution,
+                ranking_resolution=ranking_resolution,
             )
         else:
             self._document_authority(session, request.question, documents, authority)
@@ -777,6 +813,7 @@ class AskService:
         *,
         resolution: ResolvedNumericSeries | None = None,
         pattern_resolution: ResolvedTemporalPattern | None = None,
+        ranking_resolution: ResolvedTemporalRanking | None = None,
     ) -> None:
         if not temporal:
             authority.limitations.append(
@@ -784,12 +821,27 @@ class AskService:
             )
             return
         service = AskTemporalAnalyticsService()
+        if ranking_resolution and ranking_resolution.invalid:
+            authority.limitations.append(
+                "The temporal ranking request is unsupported, conflicting, or ambiguous; "
+                "no ranking was guessed."
+            )
+            return
         if pattern_resolution and pattern_resolution.invalid:
             authority.limitations.append(
                 "The temporal pattern request is conflicting or ambiguous; no pattern was guessed."
             )
             return
-        if pattern_resolution and pattern_resolution.pattern is not None:
+        if ranking_resolution and ranking_resolution.intent is not None:
+            projection = service.build_ranking(
+                session,
+                temporal,
+                ranking_resolution.intent,
+                question,
+                self._document_lookup,
+                max_rows=self.settings.ask_max_analysis_rows,
+            )
+        elif pattern_resolution and pattern_resolution.pattern is not None:
             projection = service.build_pattern(
                 session,
                 temporal,
@@ -913,6 +965,11 @@ class AskService:
             if isinstance(authority.analysis, AskMultiEditionPatternAnalysis)
             else None
         )
+        ranking_analysis = (
+            authority.analysis
+            if isinstance(authority.analysis, AskMultiEditionChangeRankingAnalysis)
+            else None
+        )
         if isinstance(authority.analysis, AskNumericTableAnalysis):
             analytical_table = next(
                 (
@@ -926,9 +983,17 @@ class AskService:
             source_citations = [
                 citation for citation in authority.citations if citation.citation_id in selected_ids
             ]
-        elif temporal_analysis is not None or pattern_analysis is not None:
+        elif (
+            temporal_analysis is not None
+            or pattern_analysis is not None
+            or ranking_analysis is not None
+        ):
             selected_temporal_analysis = (
-                temporal_analysis if temporal_analysis is not None else pattern_analysis
+                temporal_analysis
+                if temporal_analysis is not None
+                else pattern_analysis
+                if pattern_analysis is not None
+                else ranking_analysis
             )
             assert selected_temporal_analysis is not None
             selected_ids = set(selected_temporal_analysis.citation_ids)
@@ -1027,6 +1092,20 @@ class AskService:
             rendered_size = len(json.dumps(payload, sort_keys=True, default=str))
             logger.info(
                 "ask temporal pattern model packet characters=%d matches=%d citations=%d",
+                rendered_size,
+                len(payload["matches"]),
+                len(payload["citations"]),
+            )
+        elif ranking_analysis is not None:
+            payload = self._temporal_ranking_model_packet(
+                question,
+                ranking_analysis,
+                model_citations,
+                alias_by_id,
+            )
+            rendered_size = len(json.dumps(payload, sort_keys=True, default=str))
+            logger.info(
+                "ask temporal ranking model packet characters=%d matches=%d citations=%d",
                 rendered_size,
                 len(payload["matches"]),
                 len(payload["citations"]),
@@ -1310,6 +1389,57 @@ class AskService:
             packet["matches"].append(compact)
         return packet
 
+    def _temporal_ranking_model_packet(
+        self,
+        question: str,
+        analysis: AskMultiEditionChangeRankingAnalysis,
+        citations: list[AskCitation],
+        alias_by_id: dict[str, str],
+    ) -> dict[str, Any]:
+        packet: dict[str, Any] = {
+            "question": question,
+            "family": analysis.family_key,
+            "ranking_intent": analysis.ranking_intent,
+            "metric": analysis.metric_label,
+            "coverage": analysis.coverage.model_dump(mode="json"),
+            "limitations": analysis.limitations,
+            "citations": [
+                {
+                    "citation_id": citation.citation_id,
+                    "document": citation.document_title,
+                    "year": citation.year,
+                    "pages": citation.page_numbers,
+                    "side": (citation.structured_data or {}).get("side"),
+                    "excerpt": citation.excerpt[:240],
+                }
+                for citation in citations
+            ],
+            "matches": [],
+        }
+        for match in analysis.matches[: self.settings.ask_max_analysis_model_rows]:
+            compact = {
+                "rank": match.rank,
+                "entity": match.entity_label,
+                "metric": match.metric_label,
+                "first": {"year": match.first_year, "value": match.first_value},
+                "latest": {"year": match.latest_year, "value": match.latest_value},
+                "supplied_change": match.signed_delta_display,
+                "m5_trend": match.trend,
+                "citation_ids": [
+                    alias_by_id[citation_id]
+                    for citation_id in match.citation_ids
+                    if citation_id in alias_by_id
+                ],
+            }
+            candidate = {**packet, "matches": [*packet["matches"], compact]}
+            if (
+                len(json.dumps(candidate, sort_keys=True, default=str))
+                > self.settings.ask_max_context_characters
+            ):
+                break
+            packet["matches"].append(compact)
+        return packet
+
     @staticmethod
     def _evidence_only(
         authority: AskAuthority, state: AskValidationState, issues: list[str]
@@ -1339,6 +1469,7 @@ class AskService:
         self,
         analysis: (
             AskNumericTableAnalysis
+            | AskMultiEditionChangeRankingAnalysis
             | AskMultiEditionNumericAnalysis
             | AskMultiEditionPatternAnalysis
             | None

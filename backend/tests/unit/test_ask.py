@@ -174,6 +174,30 @@ def test_supported_temporal_pattern_precedes_targeted_and_generic_temporal_route
         )
         == AskAnswerType.NUMERIC_TEMPORAL
     )
+
+
+def test_supported_temporal_ranking_precedes_pattern_and_targeted_routes() -> None:
+    assert (
+        route_question(
+            "Which entities had the largest increase for Metric A across editions?",
+            selected_years=[],
+            available_years=[2024, 2025, 2026],
+            numeric_series_labels=[],
+            temporal_pattern_requested=True,
+            temporal_ranking_requested=True,
+        )
+        == AskAnswerType.NUMERIC_TEMPORAL
+    )
+    assert (
+        route_question(
+            "What had the largest increase from 2025 to 2026?",
+            selected_years=[],
+            available_years=[2024, 2025, 2026],
+            numeric_series_labels=[],
+            temporal_ranking_requested=True,
+        )
+        == AskAnswerType.PAIRWISE_CHANGE
+    )
     assert (
         route_question(
             "What changed from 2025 to 2026?",
