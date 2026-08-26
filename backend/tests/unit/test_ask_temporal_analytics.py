@@ -15,6 +15,7 @@ from corpusdelta.schemas.ask import (
     AskScope,
     AskScopeMode,
     AskStatus,
+    AskTemporalPattern,
     AskValidationState,
 )
 from corpusdelta.schemas.temporal_analysis import FamilyTemporalAnalysis
@@ -37,6 +38,8 @@ from corpusdelta.services.ask import (
 from corpusdelta.services.ask_temporal_analytics import (
     AskTemporalAnalyticsService,
     resolve_numeric_series,
+    resolve_pattern_metric,
+    resolve_temporal_pattern,
 )
 
 
@@ -232,6 +235,300 @@ def temporal_fixture(
         Repository({first_id: [first], second_id: [second]}),
         documents,
     )
+
+
+def with_series(
+    temporal: FamilyTemporalAnalysis, *series: NumericTemporalSeries
+) -> FamilyTemporalAnalysis:
+    return temporal.model_copy(
+        update={"lineage": temporal.lineage.model_copy(update={"numeric_series": tuple(series)})}
+    )
+
+
+def renamed_series(
+    series: NumericTemporalSeries,
+    *,
+    identity: str,
+    row: str,
+    column: str,
+    trend: NumericTrend | None = None,
+    points: tuple[NumericTemporalPoint, ...] | None = None,
+) -> NumericTemporalSeries:
+    return series.model_copy(
+        update={
+            "series_id": identity * 64,
+            "normalized_row_key": row,
+            "normalized_column": column,
+            "trend": trend or series.trend,
+            "points": points or series.points,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        (
+            "Which entities consistently increased across the available editions?",
+            AskTemporalPattern.CONSISTENTLY_INCREASING,
+        ),
+        (
+            "Which entities consistently decreased across the available editions?",
+            AskTemporalPattern.CONSISTENTLY_DECREASING,
+        ),
+        (
+            "Which entities reversed direction across the available editions?",
+            AskTemporalPattern.REVERSAL,
+        ),
+    ],
+)
+def test_pattern_resolver_maps_only_supported_m5_trends(
+    question: str, expected: AskTemporalPattern
+) -> None:
+    resolution = resolve_temporal_pattern(question)
+    assert resolution.pattern == expected
+    assert resolution.invalid is False
+
+
+def test_pattern_resolver_fails_closed_for_conflict_and_unsupported_pattern() -> None:
+    conflict = resolve_temporal_pattern(
+        "Which entities consistently increased and consistently decreased across editions?"
+    )
+    assert conflict.pattern is None
+    assert conflict.invalid is True
+    unsupported = resolve_temporal_pattern(
+        "Which entities stayed stable across the available editions?"
+    )
+    assert unsupported.pattern is None
+    assert unsupported.invalid is False
+
+
+def test_pattern_projection_filters_complete_identities_by_existing_m5_trend() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    second = renamed_series(first, identity="b", row="entity b", column="metric a")
+    decreasing = renamed_series(
+        first,
+        identity="c",
+        row="entity c",
+        column="metric a",
+        trend=NumericTrend.DECREASING,
+    )
+    temporal = with_series(temporal, decreasing, second, first)
+
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across the available editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+
+    assert result is not None
+    assert result.analysis.kind == "MULTI_EDITION_PATTERN_ANALYSIS"
+    assert result.analysis.coverage.total_series == 3  # type: ignore[union-attr]
+    assert result.analysis.coverage.matched_identities == 2  # type: ignore[union-attr]
+    assert [match.entity_label for match in result.analysis.matches] == [  # type: ignore[union-attr]
+        "entity a",
+        "entity b",
+    ]
+    assert all(
+        point.evidence for match in result.analysis.matches for point in match.segment.points
+    )  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("trend", "pattern"),
+    [
+        (NumericTrend.DECREASING, AskTemporalPattern.CONSISTENTLY_DECREASING),
+        (NumericTrend.REVERSAL, AskTemporalPattern.REVERSAL),
+    ],
+)
+def test_pattern_projection_uses_existing_decreasing_and_reversal_classification(
+    trend: NumericTrend, pattern: AskTemporalPattern
+) -> None:
+    temporal, repository, documents = temporal_fixture(("20", "15", "10"), trend)
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        pattern,
+        f"Which entities matched {pattern} across the available editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert result is not None
+    assert result.analysis.coverage.matched_identities == 1  # type: ignore[union-attr]
+    assert result.analysis.matches[0].trend == trend  # type: ignore[union-attr]
+
+
+def test_indeterminate_complete_identity_never_matches_supported_pattern() -> None:
+    temporal, repository, documents = temporal_fixture(
+        ("10", "10", "10"), NumericTrend.INDETERMINATE
+    )
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert result is not None
+    assert result.analysis.coverage.eligible_continuous_identities == 1  # type: ignore[union-attr]
+    assert result.analysis.coverage.matched_identities == 0  # type: ignore[union-attr]
+
+
+def test_pattern_projection_excludes_split_missing_and_indeterminate_identities() -> None:
+    temporal, repository, documents = temporal_fixture(
+        ("10", "15", "20"), NumericTrend.INCREASING, split=True
+    )
+    complete_temporal, _, _ = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    complete = renamed_series(
+        complete_temporal.lineage.numeric_series[0],
+        identity="c",
+        row="entity c",
+        column="metric b",
+    )
+    temporal = with_series(temporal, *temporal.lineage.numeric_series, complete)
+
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across the available editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+
+    assert result is not None
+    analysis = result.analysis
+    assert analysis.kind == "MULTI_EDITION_PATTERN_ANALYSIS"
+    # The plan boundary prevents every identity from claiming complete scoped continuity.
+    assert analysis.coverage.matched_identities == 0  # type: ignore[union-attr]
+    assert analysis.coverage.excluded_discontinuous_or_incomplete == 2  # type: ignore[union-attr]
+
+
+def test_pattern_metric_restriction_and_ambiguous_metric_fail_closed() -> None:
+    temporal, _, _ = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    second = renamed_series(first, identity="b", row="entity b", column="metric b")
+    series = (first, second)
+
+    assert (
+        resolve_pattern_metric(
+            "Which entities consistently increased for Metric A across editions?", series
+        ).metric
+        == "metric a"
+    )
+    ambiguous = resolve_pattern_metric(
+        "Which entities consistently increased for Metric A and Metric B across editions?",
+        series,
+    )
+    assert ambiguous.invalid is True
+    unresolved = resolve_pattern_metric(
+        "Which entities consistently increased for Metric C across editions?", series
+    )
+    assert unresolved.invalid is True
+
+
+def test_pattern_projection_applies_unique_metric_restriction() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    temporal = with_series(
+        temporal,
+        first,
+        renamed_series(first, identity="b", row="entity b", column="metric b"),
+    )
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased for Metric A across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert result is not None
+    assert result.analysis.metric_label == "metric a"  # type: ignore[union-attr]
+    assert [match.metric_label for match in result.analysis.matches] == [  # type: ignore[union-attr]
+        "metric a"
+    ]
+
+
+def test_pattern_full_count_precedes_response_bound() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    temporal = with_series(
+        temporal,
+        first,
+        renamed_series(first, identity="b", row="entity b", column="metric a"),
+    )
+    result = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=1,
+    )
+
+    assert result is not None
+    coverage = result.analysis.coverage  # type: ignore[union-attr]
+    assert coverage.matched_identities == 2
+    assert coverage.returned_identities == 1
+    assert coverage.omitted_identities == 1
+    assert coverage.truncated is True
+
+
+def test_pattern_model_bound_does_not_reduce_deterministic_projection() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    first = temporal.lineage.numeric_series[0]
+    temporal = with_series(
+        temporal,
+        first,
+        renamed_series(first, identity="b", row="entity b", column="metric a"),
+    )
+    projection = AskTemporalAnalyticsService(
+        repository_factory=lambda _session: repository
+    ).build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert projection is not None
+    analysis = projection.analysis
+    service = AskService(Settings(ask_max_analysis_model_rows=1))
+    aliases = {
+        citation.citation_id: f"citation-{index}"
+        for index, citation in enumerate(projection.citations, start=1)
+    }
+    packet = service._temporal_pattern_model_packet(
+        "Which entities consistently increased across editions?",
+        analysis,  # type: ignore[arg-type]
+        [
+            citation.model_copy(update={"citation_id": aliases[citation.citation_id]})
+            for citation in projection.citations
+        ],
+        aliases,
+    )
+    assert analysis.coverage.matched_identities == 2  # type: ignore[union-attr]
+    assert len(analysis.matches) == 2  # type: ignore[union-attr]
+    assert len(packet["matches"]) == 1
 
 
 @pytest.mark.parametrize(

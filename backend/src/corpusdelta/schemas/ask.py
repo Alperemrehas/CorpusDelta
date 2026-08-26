@@ -33,6 +33,13 @@ class AskValidationState(StrEnum):
 class AskAnalysisKind(StrEnum):
     NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
     MULTI_EDITION_NUMERIC_ANALYSIS = "MULTI_EDITION_NUMERIC_ANALYSIS"
+    MULTI_EDITION_PATTERN_ANALYSIS = "MULTI_EDITION_PATTERN_ANALYSIS"
+
+
+class AskTemporalPattern(StrEnum):
+    CONSISTENTLY_INCREASING = "CONSISTENTLY_INCREASING"
+    CONSISTENTLY_DECREASING = "CONSISTENTLY_DECREASING"
+    REVERSAL = "REVERSAL"
 
 
 class AskMetricCellState(StrEnum):
@@ -272,6 +279,43 @@ class AskMultiEditionNumericAnalysis(BaseModel):
     boundaries: list[AskTemporalBoundary] = Field(default_factory=list)
 
 
+class AskTemporalPatternMatch(BaseModel):
+    entity_label: str
+    metric_label: str
+    trend: str
+    coverage: AskTemporalCoverage
+    segment: AskTemporalNumericSegment
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalPatternCoverage(BaseModel):
+    editions_in_scope: list[int]
+    total_series: int
+    grouped_identities: int
+    eligible_continuous_identities: int
+    matched_identities: int
+    returned_identities: int
+    omitted_identities: int
+    truncated: bool
+    excluded_discontinuous_or_incomplete: int
+
+
+class AskMultiEditionPatternAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_PATTERN_ANALYSIS
+    family_key: str
+    requested_pattern: AskTemporalPattern
+    metric_label: str | None = None
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalPatternCoverage
+    matches: list[AskTemporalPatternMatch]
+    limitations: list[str] = Field(default_factory=list)
+
+
 class AskResponse(BaseModel):
     status: AskStatus
     answer_type: AskAnswerType
@@ -282,4 +326,9 @@ class AskResponse(BaseModel):
     supporting_evidence: list[AskCitation]
     limitations: list[str]
     validation: AskValidation
-    analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | None = None
+    analysis: (
+        AskNumericTableAnalysis
+        | AskMultiEditionNumericAnalysis
+        | AskMultiEditionPatternAnalysis
+        | None
+    ) = None

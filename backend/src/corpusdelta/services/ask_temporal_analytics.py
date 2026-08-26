@@ -15,13 +15,17 @@ from corpusdelta.schemas.ask import (
     AskCitation,
     AskDeterministicFact,
     AskMultiEditionNumericAnalysis,
+    AskMultiEditionPatternAnalysis,
     AskTemporalBoundary,
     AskTemporalCoverage,
     AskTemporalNumericPoint,
     AskTemporalNumericSegment,
+    AskTemporalPattern,
+    AskTemporalPatternCoverage,
+    AskTemporalPatternMatch,
 )
 from corpusdelta.schemas.temporal_analysis import FamilyTemporalAnalysis
-from corpusdelta.schemas.temporal_lineage import NumericTemporalSeries
+from corpusdelta.schemas.temporal_lineage import NumericTemporalSeries, NumericTrend
 
 
 class _TemporalAskRepository(Protocol):
@@ -30,7 +34,7 @@ class _TemporalAskRepository(Protocol):
 
 @dataclass(frozen=True)
 class AskTemporalProjectionResult:
-    analysis: AskMultiEditionNumericAnalysis
+    analysis: AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis
     citations: list[AskCitation]
     facts: list[AskDeterministicFact]
     limitations: list[str]
@@ -41,6 +45,18 @@ class ResolvedNumericSeries:
     normalized_row_key: str
     normalized_column: str
     series: tuple[NumericTemporalSeries, ...]
+
+
+@dataclass(frozen=True)
+class ResolvedTemporalPattern:
+    pattern: AskTemporalPattern | None
+    invalid: bool = False
+
+
+@dataclass(frozen=True)
+class ResolvedPatternMetric:
+    metric: str | None
+    invalid: bool = False
 
 
 _TOKEN = re.compile(r"[a-z0-9]+", re.IGNORECASE)
@@ -82,6 +98,58 @@ _MATCH_NOISE = {
     "value",
     "values",
 }
+
+_PATTERN_TRENDS = {
+    AskTemporalPattern.CONSISTENTLY_INCREASING: NumericTrend.INCREASING,
+    AskTemporalPattern.CONSISTENTLY_DECREASING: NumericTrend.DECREASING,
+    AskTemporalPattern.REVERSAL: NumericTrend.REVERSAL,
+}
+
+
+def resolve_temporal_pattern(question: str) -> ResolvedTemporalPattern:
+    """Resolve only the bounded temporal patterns owned by M5."""
+    normalized = _normalized(question)
+    increasing = bool(
+        re.search(r"\bconsistently\s+(?:increase|increased|increasing|rose|rising)\b", normalized)
+    )
+    decreasing = bool(
+        re.search(r"\bconsistently\s+(?:decrease|decreased|decreasing|fell|falling)\b", normalized)
+    )
+    reversal = bool(
+        re.search(r"\b(?:reversal|reversed\s+direction|reverse\s+direction)\b", normalized)
+    )
+    matches = [
+        pattern
+        for pattern, matched in (
+            (AskTemporalPattern.CONSISTENTLY_INCREASING, increasing),
+            (AskTemporalPattern.CONSISTENTLY_DECREASING, decreasing),
+            (AskTemporalPattern.REVERSAL, reversal),
+        )
+        if matched
+    ]
+    if len(matches) > 1:
+        return ResolvedTemporalPattern(pattern=None, invalid=True)
+    return ResolvedTemporalPattern(pattern=matches[0] if matches else None)
+
+
+def resolve_pattern_metric(
+    question: str, series: tuple[NumericTemporalSeries, ...]
+) -> ResolvedPatternMetric:
+    columns = sorted({item.normalized_column for item in series})
+    normalized_question = _normalized(question)
+    exact = [
+        column
+        for column in columns
+        if re.search(rf"(?:^| ){re.escape(_normalized(column))}(?: |$)", normalized_question)
+    ]
+    if len(exact) == 1:
+        return ResolvedPatternMetric(metric=exact[0])
+    if len(exact) > 1:
+        return ResolvedPatternMetric(metric=None, invalid=True)
+    explicit = re.search(r"\b(?:for|in|of)\s+(.+?)\s+across\b", normalized_question)
+    if explicit and set(explicit.group(1).split()) - _MATCH_NOISE:
+        return ResolvedPatternMetric(metric=None, invalid=True)
+    return ResolvedPatternMetric(metric=None)
 
 
 def _normalized(value: str) -> str:
@@ -334,6 +402,149 @@ class AskTemporalAnalyticsService:
             citations=list({citation.citation_id: citation for citation in citations}.values()),
             facts=facts,
             limitations=limitations,
+        )
+
+    def build_pattern(
+        self,
+        session: Session,
+        temporal: FamilyTemporalAnalysis,
+        pattern: AskTemporalPattern,
+        question: str,
+        documents: dict[uuid.UUID, Document],
+        *,
+        max_rows: int,
+    ) -> AskTemporalProjectionResult | None:
+        all_series = temporal.lineage.numeric_series
+        metric = resolve_pattern_metric(question, all_series)
+        if metric.invalid:
+            return None
+        population = tuple(
+            item
+            for item in all_series
+            if metric.metric is None or item.normalized_column == metric.metric
+        )
+        grouped: dict[tuple[str, str], list[NumericTemporalSeries]] = {}
+        for item in population:
+            grouped.setdefault((item.normalized_row_key, item.normalized_column), []).append(item)
+        scoped_years = [edition.year for edition in temporal.timeline.editions]
+        eligible: list[NumericTemporalSeries] = []
+        excluded = 0
+        for identity in sorted(grouped):
+            segments = grouped[identity]
+            if len(segments) != 1 or not self._pattern_segment_complete(
+                segments[0], scoped_years, temporal
+            ):
+                excluded += 1
+                continue
+            eligible.append(segments[0])
+        requested_trend = _PATTERN_TRENDS[pattern]
+        matched = sorted(
+            (item for item in eligible if item.trend == requested_trend),
+            key=lambda item: (
+                item.normalized_row_key,
+                item.normalized_column,
+                item.points[0].year,
+                item.series_id,
+            ),
+        )
+        returned = matched[:max_rows]
+        matches: list[AskTemporalPatternMatch] = []
+        citations: list[AskCitation] = []
+        facts: list[AskDeterministicFact] = []
+        for item in returned:
+            projection = self.build(
+                session,
+                temporal,
+                question,
+                documents,
+                resolution=ResolvedNumericSeries(
+                    normalized_row_key=item.normalized_row_key,
+                    normalized_column=item.normalized_column,
+                    series=(item,),
+                ),
+            )
+            if projection is None or not isinstance(
+                projection.analysis, AskMultiEditionNumericAnalysis
+            ):
+                continue
+            segment = projection.analysis.segments[0]
+            matches.append(
+                AskTemporalPatternMatch(
+                    entity_label=item.normalized_row_key,
+                    metric_label=item.normalized_column,
+                    trend=item.trend,
+                    coverage=projection.analysis.coverage,
+                    segment=segment,
+                    citation_ids=projection.analysis.citation_ids,
+                )
+            )
+            citations.extend(projection.citations)
+            facts.extend(projection.facts)
+        citation_ids = list(dict.fromkeys(item.citation_id for item in citations))
+        omitted = len(matched) - len(matches)
+        limitations = []
+        if excluded:
+            limitations.append(
+                f"{excluded} identity or identities were excluded because deterministic "
+                "continuity across every scoped edition was unavailable."
+            )
+        if omitted:
+            limitations.append(
+                "The response is bounded to the configured result limit after complete "
+                "deterministic pattern evaluation; "
+                f"{omitted} matching identity or identities are omitted from this projection."
+            )
+        metric_text = f" for {metric.metric}" if metric.metric else ""
+        summary = (
+            f"CorpusDelta found {len(matched)} complete authoritative identity or identities"
+            f"{metric_text} with M5 trend {requested_trend}."
+        )
+        analysis = AskMultiEditionPatternAnalysis(
+            family_key=temporal.family_key,
+            requested_pattern=pattern,
+            metric_label=metric.metric,
+            temporal_plan_version=temporal.timeline.temporal_plan_version,
+            temporal_plan_fingerprint=temporal.timeline.temporal_plan_fingerprint,
+            temporal_lineage_version=temporal.lineage.temporal_lineage_version,
+            temporal_lineage_fingerprint=temporal.lineage.temporal_lineage_fingerprint,
+            deterministic_summary=summary,
+            citation_ids=citation_ids,
+            coverage=AskTemporalPatternCoverage(
+                editions_in_scope=scoped_years,
+                total_series=len(all_series),
+                grouped_identities=len(grouped),
+                eligible_continuous_identities=len(eligible),
+                matched_identities=len(matched),
+                returned_identities=len(matches),
+                omitted_identities=omitted,
+                truncated=omitted > 0,
+                excluded_discontinuous_or_incomplete=excluded,
+            ),
+            matches=matches,
+            limitations=limitations,
+        )
+        return AskTemporalProjectionResult(
+            analysis=analysis,
+            citations=list({item.citation_id: item for item in citations}.values()),
+            facts=facts,
+            limitations=limitations,
+        )
+
+    @staticmethod
+    def _pattern_segment_complete(
+        series: NumericTemporalSeries,
+        scoped_years: list[int],
+        temporal: FamilyTemporalAnalysis,
+    ) -> bool:
+        years = [point.year for point in series.points]
+        if len(years) != len(set(years)) or sorted(years) != scoped_years:
+            return False
+        item_ids = {authority.comparison_item_id for authority in series.authority}
+        return not any(
+            value.break_type == "PLAN_BOUNDARY"
+            or (value.authority is not None and value.authority.comparison_item_id in item_ids)
+            for value in temporal.lineage.breaks
+            if value.source_year in scoped_years and value.target_year in scoped_years
         )
 
     @staticmethod

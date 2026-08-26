@@ -163,6 +163,29 @@ def test_deterministic_router(
     )
 
 
+def test_supported_temporal_pattern_precedes_targeted_and_generic_temporal_routes() -> None:
+    assert (
+        route_question(
+            "Which entities consistently increased across the available editions?",
+            selected_years=[],
+            available_years=[2024, 2025, 2026],
+            numeric_series_labels=[],
+            temporal_pattern_requested=True,
+        )
+        == AskAnswerType.NUMERIC_TEMPORAL
+    )
+    assert (
+        route_question(
+            "What changed from 2025 to 2026?",
+            selected_years=[],
+            available_years=[2024, 2025, 2026],
+            numeric_series_labels=[],
+            temporal_pattern_requested=True,
+        )
+        == AskAnswerType.PAIRWISE_CHANGE
+    )
+
+
 def test_structured_table_evidence_uses_responsibility_rows() -> None:
     table = SimpleNamespace(
         id=uuid.UUID(int=10),
