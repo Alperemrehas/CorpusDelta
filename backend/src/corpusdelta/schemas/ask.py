@@ -32,6 +32,21 @@ class AskValidationState(StrEnum):
 
 class AskAnalysisKind(StrEnum):
     NUMERIC_TABLE_COMPARISON = "NUMERIC_TABLE_COMPARISON"
+    MULTI_EDITION_NUMERIC_ANALYSIS = "MULTI_EDITION_NUMERIC_ANALYSIS"
+    MULTI_EDITION_PATTERN_ANALYSIS = "MULTI_EDITION_PATTERN_ANALYSIS"
+    MULTI_EDITION_CHANGE_RANKING = "MULTI_EDITION_CHANGE_RANKING"
+
+
+class AskTemporalPattern(StrEnum):
+    CONSISTENTLY_INCREASING = "CONSISTENTLY_INCREASING"
+    CONSISTENTLY_DECREASING = "CONSISTENTLY_DECREASING"
+    REVERSAL = "REVERSAL"
+
+
+class AskTemporalRankingIntent(StrEnum):
+    LARGEST_INCREASE = "LARGEST_INCREASE"
+    LARGEST_DECREASE = "LARGEST_DECREASE"
+    LARGEST_ABSOLUTE_CHANGE = "LARGEST_ABSOLUTE_CHANGE"
 
 
 class AskMetricCellState(StrEnum):
@@ -213,6 +228,149 @@ class AskNumericTableAnalysis(BaseModel):
     tables: list[AskTableProjection]
 
 
+class AskTemporalNumericPoint(BaseModel):
+    document_id: uuid.UUID
+    year: int
+    table_id: uuid.UUID
+    value: str
+    raw_value: Any = None
+    numeric_kind: str
+    comparison_id: uuid.UUID
+    comparison_item_id: uuid.UUID
+    evidence: list[AskAnalysisEvidenceReference] = Field(default_factory=list)
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalNumericSegment(BaseModel):
+    series_id: str
+    normalized_row_key: str
+    normalized_column: str
+    first_year: int
+    last_year: int
+    trend: str
+    numeric_kind: str
+    points: list[AskTemporalNumericPoint]
+
+
+class AskTemporalBoundary(BaseModel):
+    break_type: str
+    source_year: int
+    target_year: int
+    reason: str
+    comparison_id: uuid.UUID | None = None
+    comparison_item_id: uuid.UUID | None = None
+    evidence_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class AskTemporalCoverage(BaseModel):
+    editions_in_scope: list[int]
+    editions_represented: list[int]
+    missing_editions: list[int]
+    segment_count: int
+    continuity_complete: bool
+
+
+class AskMultiEditionNumericAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_NUMERIC_ANALYSIS
+    family_key: str
+    entity_label: str
+    metric_label: str
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalCoverage
+    segments: list[AskTemporalNumericSegment]
+    boundaries: list[AskTemporalBoundary] = Field(default_factory=list)
+
+
+class AskTemporalPatternMatch(BaseModel):
+    entity_label: str
+    metric_label: str
+    trend: str
+    coverage: AskTemporalCoverage
+    segment: AskTemporalNumericSegment
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalPatternCoverage(BaseModel):
+    editions_in_scope: list[int]
+    total_series: int
+    grouped_identities: int
+    eligible_continuous_identities: int
+    matched_identities: int
+    returned_identities: int
+    omitted_identities: int
+    truncated: bool
+    excluded_discontinuous_or_incomplete: int
+
+
+class AskMultiEditionPatternAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_PATTERN_ANALYSIS
+    family_key: str
+    requested_pattern: AskTemporalPattern
+    metric_label: str | None = None
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalPatternCoverage
+    matches: list[AskTemporalPatternMatch]
+    limitations: list[str] = Field(default_factory=list)
+
+
+class AskTemporalRankingMatch(BaseModel):
+    rank: int
+    entity_label: str
+    metric_label: str
+    first_year: int
+    latest_year: int
+    first_value: str
+    latest_value: str
+    signed_delta: str
+    signed_delta_display: str
+    absolute_delta: str
+    absolute_delta_display: str
+    numeric_kind: str
+    trend: str
+    coverage: AskTemporalCoverage
+    segment: AskTemporalNumericSegment
+    citation_ids: list[str] = Field(default_factory=list)
+
+
+class AskTemporalRankingCoverage(BaseModel):
+    editions_in_scope: list[int]
+    total_series: int
+    grouped_identities: int
+    eligible_continuous_identities: int
+    ranked_identities: int
+    returned_identities: int
+    omitted_identities: int
+    truncated: bool
+    excluded_discontinuous_or_incomplete: int
+    excluded_invalid_numeric: int
+
+
+class AskMultiEditionChangeRankingAnalysis(BaseModel):
+    kind: AskAnalysisKind = AskAnalysisKind.MULTI_EDITION_CHANGE_RANKING
+    family_key: str
+    ranking_intent: AskTemporalRankingIntent
+    metric_label: str
+    temporal_plan_version: int
+    temporal_plan_fingerprint: str
+    temporal_lineage_version: int
+    temporal_lineage_fingerprint: str
+    deterministic_summary: str
+    citation_ids: list[str] = Field(default_factory=list)
+    coverage: AskTemporalRankingCoverage
+    matches: list[AskTemporalRankingMatch]
+    limitations: list[str] = Field(default_factory=list)
+
+
 class AskResponse(BaseModel):
     status: AskStatus
     answer_type: AskAnswerType
@@ -223,4 +381,10 @@ class AskResponse(BaseModel):
     supporting_evidence: list[AskCitation]
     limitations: list[str]
     validation: AskValidation
-    analysis: AskNumericTableAnalysis | None = None
+    analysis: (
+        AskNumericTableAnalysis
+        | AskMultiEditionChangeRankingAnalysis
+        | AskMultiEditionNumericAnalysis
+        | AskMultiEditionPatternAnalysis
+        | None
+    ) = None

@@ -129,6 +129,147 @@ export interface AskNumericTableAnalysis {
   tables: AskTableProjection[]
 }
 
+export interface AskTemporalNumericPoint {
+  document_id: string
+  year: number
+  table_id: string
+  value: string
+  raw_value: unknown
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  comparison_id: string
+  comparison_item_id: string
+  evidence: AskAnalysisEvidenceReference[]
+  citation_ids: string[]
+}
+
+export interface AskTemporalNumericSegment {
+  series_id: string
+  normalized_row_key: string
+  normalized_column: string
+  first_year: number
+  last_year: number
+  trend: 'INCREASING' | 'DECREASING' | 'REVERSAL' | 'INDETERMINATE'
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  points: AskTemporalNumericPoint[]
+}
+
+export interface AskTemporalBoundary {
+  break_type: string
+  source_year: number
+  target_year: number
+  reason: string
+  comparison_id: string | null
+  comparison_item_id: string | null
+  evidence_ids: string[]
+}
+
+export interface AskMultiEditionNumericAnalysis {
+  kind: 'MULTI_EDITION_NUMERIC_ANALYSIS'
+  family_key: string
+  entity_label: string
+  metric_label: string
+  temporal_plan_version: number
+  temporal_plan_fingerprint: string
+  temporal_lineage_version: number
+  temporal_lineage_fingerprint: string
+  deterministic_summary: string
+  citation_ids: string[]
+  coverage: {
+    editions_in_scope: number[]
+    editions_represented: number[]
+    missing_editions: number[]
+    segment_count: number
+    continuity_complete: boolean
+  }
+  segments: AskTemporalNumericSegment[]
+  boundaries: AskTemporalBoundary[]
+}
+
+export type AskTemporalPattern = 'CONSISTENTLY_INCREASING' | 'CONSISTENTLY_DECREASING' | 'REVERSAL'
+
+export interface AskTemporalPatternMatch {
+  entity_label: string
+  metric_label: string
+  trend: 'INCREASING' | 'DECREASING' | 'REVERSAL' | 'INDETERMINATE'
+  coverage: AskMultiEditionNumericAnalysis['coverage']
+  segment: AskTemporalNumericSegment
+  citation_ids: string[]
+}
+
+export interface AskMultiEditionPatternAnalysis {
+  kind: 'MULTI_EDITION_PATTERN_ANALYSIS'
+  family_key: string
+  requested_pattern: AskTemporalPattern
+  metric_label: string | null
+  temporal_plan_version: number
+  temporal_plan_fingerprint: string
+  temporal_lineage_version: number
+  temporal_lineage_fingerprint: string
+  deterministic_summary: string
+  citation_ids: string[]
+  coverage: {
+    editions_in_scope: number[]
+    total_series: number
+    grouped_identities: number
+    eligible_continuous_identities: number
+    matched_identities: number
+    returned_identities: number
+    omitted_identities: number
+    truncated: boolean
+    excluded_discontinuous_or_incomplete: number
+  }
+  matches: AskTemporalPatternMatch[]
+  limitations: string[]
+}
+
+export type AskTemporalRankingIntent = 'LARGEST_INCREASE' | 'LARGEST_DECREASE' | 'LARGEST_ABSOLUTE_CHANGE'
+
+export interface AskTemporalRankingMatch {
+  rank: number
+  entity_label: string
+  metric_label: string
+  first_year: number
+  latest_year: number
+  first_value: string
+  latest_value: string
+  signed_delta: string
+  signed_delta_display: string
+  absolute_delta: string
+  absolute_delta_display: string
+  numeric_kind: 'NUMBER' | 'PERCENT'
+  trend: 'INCREASING' | 'DECREASING' | 'REVERSAL' | 'INDETERMINATE'
+  coverage: AskMultiEditionNumericAnalysis['coverage']
+  segment: AskTemporalNumericSegment
+  citation_ids: string[]
+}
+
+export interface AskMultiEditionChangeRankingAnalysis {
+  kind: 'MULTI_EDITION_CHANGE_RANKING'
+  family_key: string
+  ranking_intent: AskTemporalRankingIntent
+  metric_label: string
+  temporal_plan_version: number
+  temporal_plan_fingerprint: string
+  temporal_lineage_version: number
+  temporal_lineage_fingerprint: string
+  deterministic_summary: string
+  citation_ids: string[]
+  coverage: {
+    editions_in_scope: number[]
+    total_series: number
+    grouped_identities: number
+    eligible_continuous_identities: number
+    ranked_identities: number
+    returned_identities: number
+    omitted_identities: number
+    truncated: boolean
+    excluded_discontinuous_or_incomplete: number
+    excluded_invalid_numeric: number
+  }
+  matches: AskTemporalRankingMatch[]
+  limitations: string[]
+}
+
 export interface AskResponse {
   status: AskStatus
   answer_type: AskAnswerType
@@ -139,7 +280,7 @@ export interface AskResponse {
   supporting_evidence: AskCitation[]
   limitations: string[]
   validation: { state: 'VALIDATED' | 'MODEL_UNAVAILABLE' | 'VALIDATION_FAILED'; technical_issues: string[] }
-  analysis: AskNumericTableAnalysis | null
+  analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis | AskMultiEditionChangeRankingAnalysis | null
 }
 
 export async function askCorpusDelta(request: {
