@@ -32,20 +32,19 @@ docker compose run --rm backend uv run alembic upgrade head
 
 ### Prepare the EmbeddingGemma tokenizer cache
 
-Chunk boundaries use `google/embeddinggemma-300m` with a configurable 1536-token limit so they
-remain valid when Milestone 3 adds embeddings. Accept any required model terms on Hugging Face,
-export your token only in the current shell, and populate the persistent worker cache once:
+Chunk boundaries use `google/embeddinggemma-300m` with a configurable 1536-token limit. Accept any
+required model terms on Hugging Face, set `HF_TOKEN` in the ignored local `.env`, and populate the
+persistent worker cache once:
 
 ```bash
-export HF_TOKEN=<your-token>
-docker compose run --rm -e HF_TOKEN worker \
+docker compose run --rm worker \
   python -m corpusdelta.worker.prepare_tokenizer_cache
-unset HF_TOKEN
 ```
 
-The token is not accepted through `.env.example`, Docker build arguments, source files, or image
-layers. Do not add `HF_TOKEN` to `.env`. Subsequent worker runs reuse the `huggingface_cache` volume
-and fail clearly if the configured tokenizer is unavailable; no fallback tokenizer is used.
+The checked-in `.env.example` contains only an empty placeholder. Keep the real token in `.env`;
+do not place it in source files, Compose configuration, build arguments, or image layers.
+Subsequent worker runs reuse the `huggingface_cache` volume and fail clearly if the configured
+tokenizer is unavailable; no fallback tokenizer is used.
 
 Start the application after cache preparation:
 
