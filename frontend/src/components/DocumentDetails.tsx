@@ -6,6 +6,8 @@ export function DocumentDetails({
   document,
   retrying,
   onRetry,
+  removing,
+  onRemove,
   embeddingStatus,
   indexing,
   onIndex,
@@ -13,6 +15,8 @@ export function DocumentDetails({
   document: DocumentDetail | null
   retrying: boolean
   onRetry: () => void
+  removing: boolean
+  onRemove: () => void
   embeddingStatus: EmbeddingStatusResponse | null
   indexing: boolean
   onIndex: () => void
@@ -40,9 +44,14 @@ export function DocumentDetails({
         <p className="mt-5 rounded-lg bg-rose-400/10 p-3 text-sm text-rose-200">{document.error_message}</p>
       )}
       {document.status === 'FAILED' && (
-        <button className="mt-5 rounded-lg border border-slate-600 px-4 py-2 text-sm" onClick={onRetry} disabled={retrying}>
-          {retrying ? 'Retrying…' : 'Retry processing'}
-        </button>
+        <div className="mt-5 flex gap-3">
+          <button className="rounded-lg border border-cyan-700 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50" onClick={onRetry} disabled={retrying || removing}>
+            {retrying ? 'Retrying…' : 'Retry processing'}
+          </button>
+          <button className="rounded-lg border border-rose-800 px-4 py-2 text-sm text-rose-200 disabled:opacity-50" onClick={onRemove} disabled={retrying || removing}>
+            {removing ? 'Removing…' : 'Remove failed attempt'}
+          </button>
+        </div>
       )}
       {document.status === 'READY' && (
         <EmbeddingStatus status={embeddingStatus} busy={indexing} onGenerate={onIndex} />
