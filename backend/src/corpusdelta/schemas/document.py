@@ -16,6 +16,7 @@ class DocumentSummary(BaseModel):
     family_key: str
     year: int
     status: DocumentStatusValue
+    error_message: str | None
     embedding_status: EmbeddingStatusValue
     file_size_bytes: int
     page_count: int | None
@@ -32,7 +33,6 @@ class DocumentList(BaseModel):
 
 class DocumentDetail(DocumentSummary):
     original_filename: str
-    error_message: str | None
     processing_started_at: datetime | None
     processing_completed_at: datetime | None
     section_count: int

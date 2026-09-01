@@ -14,50 +14,81 @@ Ollama runs natively on the host and is reached through `OLLAMA_BASE_URL`.
 - Optional host tooling: Python 3.12 with `uv`, and Node.js 22 with npm
 - Ollama 0.11.10 or newer with `embeddinggemma` installed
 
-## First-time setup
+## Start CorpusDelta
 
-Create the local environment file and review its development-only credentials and ports:
+Run Compose commands from the repository root so Docker consistently uses the `corpusdelta`
+project, its existing containers, and its persistent volumes:
 
 ```bash
-cp .env.example .env
+cd /path/to/CorpusDelta
 ```
 
-Build the images, start the infrastructure, and apply database migrations explicitly:
+### Normal startup (including after a laptop restart)
+
+Docker containers may stop when Docker Desktop or the laptop restarts. This starts every existing
+CorpusDelta service and reuses its database, uploaded documents, model cache, and other named
+volumes:
+
+```bash
+docker compose up -d
+docker compose ps
+curl --fail http://localhost:8000/api/ready
+curl --fail http://localhost:5173/api/ready
+```
+
+Open <http://localhost:5173>. `docker compose up -d` is safe to run repeatedly: it starts stopped
+containers and recreates only services whose image or configuration changed. It does not delete
+named-volume data.
+
+If a service does not become healthy:
+
+```bash
+docker compose ps -a
+docker compose logs --no-color --tail=100 <service>
+docker compose restart <service>
+```
+
+Service names are `postgres`, `redis`, `backend`, `worker`, `analysis-worker`, and `frontend`.
+
+If containers are running but `/api/ready` returns 503 after Docker restarts, inspect the backend
+log. A message such as `failed to resolve host 'postgres'` means an old container did not rejoin the
+Compose network. Recreate only the disconnected service; its named volume is preserved:
+
+```bash
+docker compose logs --no-color --tail=100 backend
+docker compose up -d --force-recreate postgres
+docker compose up -d
+curl --fail http://localhost:8000/api/ready
+```
+
+### First-time setup only
+
+Create `.env` only when it does not exist. Never overwrite an existing `.env`, because it contains
+local configuration and may contain `HF_TOKEN`:
+
+```bash
+test -f .env || cp .env.example .env
+```
+
+Review `.env`, accept any required Hugging Face model terms, and set `HF_TOKEN` there when the
+configured tokenizer model is gated. Then run these commands in order:
 
 ```bash
 docker compose build
 docker compose up -d postgres redis
 docker compose run --rm backend uv run alembic upgrade head
-```
-
-### Prepare the EmbeddingGemma tokenizer cache
-
-Chunk boundaries use `google/embeddinggemma-300m` with a configurable 1536-token limit. Accept any
-required model terms on Hugging Face, set `HF_TOKEN` in the ignored local `.env`, and populate the
-persistent worker cache once:
-
-```bash
 docker compose run --rm worker \
   python -m corpusdelta.worker.prepare_tokenizer_cache
-```
-
-The checked-in `.env.example` contains only an empty placeholder. Keep the real token in `.env`;
-do not place it in source files, Compose configuration, build arguments, or image layers.
-Subsequent worker runs reuse the `huggingface_cache` volume and fail clearly if the configured
-tokenizer is unavailable; no fallback tokenizer is used.
-
-Start the application after cache preparation:
-
-```bash
-docker compose up -d backend worker frontend
+docker compose up -d
 docker compose ps
+curl --fail http://localhost:8000/api/ready
+curl --fail http://localhost:5173/api/ready
 ```
 
-Open the frontend at <http://localhost:5173>. The API documentation is available at
-<http://localhost:8000/docs>.
-
-The backend intentionally depends only on PostgreSQL. The Celery worker depends on PostgreSQL
-and Redis. Consequently, Redis failure does not make the HTTP API unavailable.
+Chunk boundaries use `google/embeddinggemma-300m` with a configurable 1536-token limit. The
+checked-in `.env.example` contains only an empty token placeholder. Keep the real token in `.env`;
+do not place it in source files, Compose configuration, build arguments, or image layers. The
+worker reuses the `huggingface_cache` volume after the cache is prepared.
 
 Prepare the host-native embedding model separately:
 
@@ -65,6 +96,36 @@ Prepare the host-native embedding model separately:
 ollama pull embeddinggemma
 curl --fail http://localhost:11434/api/tags
 ```
+
+The API documentation is available at <http://localhost:8000/docs>. The backend intentionally
+depends only on PostgreSQL. The Celery worker depends on PostgreSQL and Redis, so Redis failure does
+not make the HTTP API unavailable.
+
+### Rebuild after dependency or Dockerfile changes
+
+```bash
+docker compose build
+docker compose run --rm backend uv run alembic upgrade head
+docker compose up -d
+docker compose ps
+```
+
+Source-only backend and frontend edits normally reload through bind mounts and do not require a
+rebuild.
+
+### If another Compose project was created accidentally
+
+Inspect projects before changing anything:
+
+```bash
+docker compose ls --all
+docker compose ps -a
+```
+
+The expected project is `corpusdelta`, using this repository's `docker-compose.yml`. Return to this
+repository root and run `docker compose up -d`. Do not delete containers or volumes while deciding
+which project owns the data. A differently named Compose project has different volume names and
+can look like an empty installation even while the original `corpusdelta` data remains intact.
 
 ## Document ingestion
 

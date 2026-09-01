@@ -5,7 +5,7 @@ from typing import Annotated
 
 from celery.exceptions import CeleryError
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from kombu.exceptions import KombuError
 from sqlalchemy.exc import IntegrityError
 
@@ -232,3 +232,28 @@ def process_document(
         )
     session.refresh(document)
     return DocumentSummary.model_validate(document)
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_failed_document(document_id: uuid.UUID, session: DatabaseSession) -> Response:
+    document = require_document(DocumentRepository(session), document_id)
+    if document.status != DocumentStatus.FAILED.value:
+        raise HTTPException(status_code=409, detail="Only failed documents can be removed")
+
+    session.delete(document)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Document cannot be removed because retained results still reference it",
+        ) from error
+
+    settings = get_settings()
+    DocumentStorage(
+        root=Path(settings.document_storage_root),
+        max_bytes=settings.max_upload_bytes,
+        chunk_bytes=settings.upload_stream_chunk_bytes,
+    ).remove_document(document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
