@@ -1,11 +1,17 @@
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
-from corpusdelta.api.routes.documents import normalize_family_key, validate_upload_metadata
+from corpusdelta.api.routes import documents as document_routes
+from corpusdelta.api.routes.documents import (
+    delete_failed_document,
+    normalize_family_key,
+    validate_upload_metadata,
+)
 from corpusdelta.models.document import Document, DocumentStatus
 from corpusdelta.repositories.documents import DocumentRepository
 
@@ -72,3 +78,47 @@ def test_manual_retry_clears_terminal_fields() -> None:
     assert document.error_message is None
     assert document.processing_started_at is None
     assert document.processing_completed_at is None
+
+
+def test_failed_document_can_be_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = make_document(DocumentStatus.FAILED)
+    session = Mock()
+    storage = Mock()
+    monkeypatch.setattr(
+        document_routes,
+        "DocumentRepository",
+        lambda _session: SimpleNamespace(get=lambda _document_id: document),
+    )
+    monkeypatch.setattr(
+        document_routes,
+        "get_settings",
+        lambda: SimpleNamespace(
+            document_storage_root="/tmp/documents",
+            max_upload_bytes=100,
+            upload_stream_chunk_bytes=10,
+        ),
+    )
+    monkeypatch.setattr(document_routes, "DocumentStorage", lambda **_kwargs: storage)
+
+    response = delete_failed_document(document.id, session)
+
+    assert response.status_code == 204
+    session.delete.assert_called_once_with(document)
+    session.commit.assert_called_once_with()
+    storage.remove_document.assert_called_once_with(document.id)
+
+
+def test_nonfailed_document_cannot_be_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    document = make_document(DocumentStatus.READY)
+    session = Mock()
+    monkeypatch.setattr(
+        document_routes,
+        "DocumentRepository",
+        lambda _session: SimpleNamespace(get=lambda _document_id: document),
+    )
+
+    with pytest.raises(HTTPException, match="Only failed documents can be removed") as error:
+        delete_failed_document(document.id, session)
+
+    assert error.value.status_code == 409
+    session.delete.assert_not_called()

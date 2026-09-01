@@ -7,6 +7,7 @@ export interface DocumentSummary {
   family_key: string
   year: number
   status: DocumentStatus
+  error_message: string | null
   embedding_status: EmbeddingStatus
   file_size_bytes: number
   page_count: number | null
@@ -62,4 +63,12 @@ export async function retryDocument(documentId: string): Promise<DocumentSummary
   return parseResponse(
     await fetch(`${apiBaseUrl}/api/documents/${documentId}/process`, { method: 'POST' }),
   )
+}
+
+export async function deleteDocument(documentId: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/api/documents/${documentId}`, { method: 'DELETE' })
+  if (!response.ok) {
+    const body = (await response.json()) as { detail?: string }
+    throw new Error(body.detail ?? `Request failed with status ${response.status}`)
+  }
 }
