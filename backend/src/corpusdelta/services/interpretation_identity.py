@@ -45,6 +45,7 @@ def requested_interpretation_configuration(settings: Settings) -> dict[str, Any]
         "max_packets": settings.analysis_max_packets,
         "packet_max_output_tokens": settings.analysis_packet_max_output_tokens,
         "synthesis_max_output_tokens": settings.analysis_synthesis_max_output_tokens,
+        "synthesis_max_observations": settings.analysis_synthesis_max_observations,
         "repair_attempts": settings.analysis_repair_attempts,
     }
 

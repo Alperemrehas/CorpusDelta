@@ -45,13 +45,18 @@ def test_requested_configuration_fingerprint_changes_with_semantic_setting() -> 
 
 def test_requested_configuration_fingerprint_tracks_prompt_and_packet_versions() -> None:
     settings = get_settings()
-    prompt_v3 = settings.model_copy(update={"analysis_prompt_version": 3})
-    prompt_v4 = settings.model_copy(update={"analysis_prompt_version": 4})
+    prompt_v7 = settings.model_copy(update={"analysis_prompt_version": 7})
+    prompt_v8 = settings.model_copy(update={"analysis_prompt_version": 8})
+    schema_v1 = settings.model_copy(update={"analysis_schema_version": 1})
+    schema_v2 = settings.model_copy(update={"analysis_schema_version": 2})
     packet_v1 = settings.model_copy(update={"analysis_packet_format_version": 1})
     packet_v2 = settings.model_copy(update={"analysis_packet_format_version": 2})
 
-    assert requested_interpretation_fingerprint(prompt_v3) != (
-        requested_interpretation_fingerprint(prompt_v4)
+    assert requested_interpretation_fingerprint(prompt_v7) != (
+        requested_interpretation_fingerprint(prompt_v8)
+    )
+    assert requested_interpretation_fingerprint(schema_v1) != (
+        requested_interpretation_fingerprint(schema_v2)
     )
     assert requested_interpretation_fingerprint(packet_v1) != (
         requested_interpretation_fingerprint(packet_v2)
@@ -59,13 +64,13 @@ def test_requested_configuration_fingerprint_tracks_prompt_and_packet_versions()
     assert (
         settings.analysis_schema_version
         == settings.model_copy(
-            update={"analysis_prompt_version": 4, "analysis_packet_format_version": 2}
+            update={"analysis_prompt_version": 8, "analysis_packet_format_version": 2}
         ).analysis_schema_version
     )
     assert (
         settings.analysis_selection_version
         == settings.model_copy(
-            update={"analysis_prompt_version": 4, "analysis_packet_format_version": 2}
+            update={"analysis_prompt_version": 8, "analysis_packet_format_version": 2}
         ).analysis_selection_version
     )
 

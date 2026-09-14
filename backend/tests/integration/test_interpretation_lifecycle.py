@@ -168,7 +168,7 @@ def analysis_transport(
         }
         if "packet_key" in schema_properties:
             output = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "packet_key": packet_key,
                 "headline": "Section wording changed",
                 "assessment": "MIXED",
@@ -179,24 +179,19 @@ def analysis_transport(
                 "limitations": [],
             }
         else:
+            observation_id = payload["format"]["$defs"]["Level2GroundedTheme"]["properties"][
+                "observation_ids"
+            ]["items"]["enum"][0]
+            # Schema-v2 Level 2 is grouping only: coverage, claims, contradictions, and the
+            # schema version are deterministic envelope fields the model never emits.
+            assert set(payload["format"]["properties"]) == {"major_themes"}
             output = {
-                "schema_version": 1,
-                "headline": "Comparison contains a documented section change",
-                "overall_assessment": "MIXED",
-                "major_themes": ["Documented section change"],
-                "claims": [claim],
-                "contradictions": [],
-                "uncertainties": [],
-                "coverage": {
-                    "packets_available": 1,
-                    "packets_included": 1,
-                    "packets_omitted": 0,
-                    "included_packet_keys": [packet_key],
-                    "omitted_packet_keys": [],
-                    "upstream_omitted_packet_count": 0,
-                    "upstream_omitted_item_count": 0,
-                },
-                "limitations": [],
+                "major_themes": [
+                    {
+                        "title": "Documented section change",
+                        "observation_ids": [observation_id],
+                    }
+                ],
             }
         return httpx.Response(
             200,
@@ -248,7 +243,18 @@ def test_candidate_is_promoted_and_superseded_current_is_deleted(
         assert current is not None
         assert current.id == first_id
         assert current.status == InterpretationStatus.READY.value
-        assert current.synthesis["overall_assessment"] == "MIXED"
+        # Schema-v2 envelope: grounded themes from the model, everything else deterministic.
+        assert current.synthesis["schema_version"] == 2
+        assert current.synthesis["overall_assessment"] is None
+        assert current.synthesis["headline"] is None
+        assert current.synthesis["claims"] == []
+        assert current.synthesis["contradictions"] == []
+        assert current.synthesis["coverage"]["synthesis_scope"] == "COMPLETE"
+        assert current.synthesis["coverage"]["observations_offered"] == 1
+        theme = current.synthesis["major_themes"][0]
+        assert theme["title"] == "Documented section change"
+        assert len(theme["observation_ids"]) == 1
+        assert theme["observation_ids"][0].startswith("l1obs:")
         assert all(
             packet.status == InterpretationStatus.READY.value
             for packet in repository.packets(first_id)

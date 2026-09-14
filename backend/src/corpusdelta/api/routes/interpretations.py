@@ -27,6 +27,7 @@ from corpusdelta.services.interpretation_api import (
     InterpretationPresentationError,
     evaluate_currentness,
     generation_status,
+    grounded_observation_responses,
     packet_response,
     provenance,
     validated_synthesis,
@@ -155,14 +156,21 @@ def get_interpretation(
     except InterpretationPresentationError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
 
+    packets = repository.packets(current.id)
+    try:
+        grounded_observations = grounded_observation_responses(current, synthesis, packets)
+    except InterpretationPresentationError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
     return InterpretationResultResponse(
         comparison_id=comparison.id,
         interpretation_id=current.id,
         currentness=currentness,
         synthesis=synthesis,
+        grounded_observations=grounded_observations,
         provenance=provenance(current),
         metrics=dict(current.metrics or {}),
-        packet_count=len(repository.packets(current.id)),
+        packet_count=len(packets),
         completed_at=current.completed_at,
     )
 

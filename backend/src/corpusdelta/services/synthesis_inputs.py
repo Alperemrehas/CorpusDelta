@@ -1,3 +1,4 @@
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -17,6 +18,12 @@ from corpusdelta.schemas.interpretation import (
     PacketEvidence,
 )
 from corpusdelta.services.interpretation_validation import InterpretationOutputValidator
+from corpusdelta.services.level2_observations import (
+    Level2ObservationAuthority,
+    build_level2_observation_projection,
+    count_substantive_observations,
+    model_facing_observation_catalog,
+)
 
 
 class SynthesisInputConstructionError(RuntimeError):
@@ -34,6 +41,7 @@ class Level2SynthesisContext:
     synthesis_input: Level2SynthesisInput
     evidence_by_id: Mapping[uuid.UUID, PacketEvidence]
     numeric_facts_by_id: Mapping[str, NumericFact]
+    observations_by_id: Mapping[str, Level2ObservationAuthority]
 
 
 class Level2SynthesisInputBuilder:
@@ -87,14 +95,18 @@ class Level2SynthesisInputBuilder:
                 deterministic_summary=deterministic_summary,
                 packet_build_coverage=packet_build_coverage,
             )
-            if self._input_character_count(context.synthesis_input) <= self._max_characters:
+            if (
+                self._input_character_count(context.synthesis_input) <= self._max_characters
+                and len(context.synthesis_input.observation_catalog)
+                <= self.settings.analysis_synthesis_max_observations
+            ):
                 return context
             if len(included) == 1:
                 break
             included.pop()
 
         raise SynthesisInputConstructionError(
-            "The highest-priority Level 1 summary exceeds the configured synthesis input bound"
+            "The highest-priority Level 1 summary exceeds a configured synthesis input bound"
         )
 
     @property
@@ -140,6 +152,13 @@ class Level2SynthesisInputBuilder:
             for source in ordered
             if source.packet.packet_key not in included_key_set
         ]
+        packet_summaries = [self._packet_summary(source) for source in included]
+        observation_projection = build_level2_observation_projection(packet_summaries)
+        observations_available = count_substantive_observations(
+            [self._packet_summary(source) for source in ordered]
+        )
+        observations_offered = len(observation_projection.catalog)
+        observations_omitted = observations_available - observations_offered
         coverage = Level2SynthesisCoverage(
             packets_available=len(ordered),
             packets_included=len(included),
@@ -148,8 +167,11 @@ class Level2SynthesisInputBuilder:
             omitted_packet_keys=omitted_keys,
             upstream_omitted_packet_count=packet_build_coverage.omitted_packet_count,
             upstream_omitted_item_count=len(packet_build_coverage.omitted_item_ids),
+            observations_available=observations_available,
+            observations_offered=observations_offered,
+            observations_omitted=observations_omitted,
+            synthesis_scope=("BOUNDED" if omitted_keys or observations_omitted > 0 else "COMPLETE"),
         )
-        packet_summaries = [self._packet_summary(source) for source in included]
         synthesis_input = Level2SynthesisInput(
             schema_version=self.settings.analysis_schema_version,
             source_year=source_year,
@@ -157,6 +179,7 @@ class Level2SynthesisInputBuilder:
             deterministic_summary=deterministic_summary,
             packet_build_coverage=packet_build_coverage,
             packets=packet_summaries,
+            observation_catalog=list(observation_projection.catalog),
             coverage=coverage,
         )
 
@@ -190,6 +213,7 @@ class Level2SynthesisInputBuilder:
             synthesis_input=synthesis_input,
             evidence_by_id=evidence_by_id,
             numeric_facts_by_id=numeric_facts_by_id,
+            observations_by_id=observation_projection.authority_by_id,
         )
 
     @staticmethod
@@ -210,7 +234,13 @@ class Level2SynthesisInputBuilder:
 
     @staticmethod
     def _input_character_count(synthesis_input: Level2SynthesisInput) -> int:
-        return len(synthesis_input.model_dump_json())
+        return len(
+            json.dumps(
+                model_facing_observation_catalog(synthesis_input),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
 
     @staticmethod
     def _validate_years(source_year: int, target_year: int) -> None:

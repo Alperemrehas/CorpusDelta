@@ -13,11 +13,14 @@ from corpusdelta.schemas.interpretation import (
     InterpretationContradiction,
     Level1PacketInterpretation,
     Level2ComparisonSynthesis,
+    Level2GroundedTheme,
+    Level2PacketSummary,
 )
 from corpusdelta.schemas.interpretation_api import (
     InterpretationCurrentness,
     InterpretationEvidenceResponse,
     InterpretationGenerationStatusResponse,
+    InterpretationGroundedObservationResponse,
     InterpretationLifecycleStatus,
     InterpretationPacketProgress,
     InterpretationPacketResponse,
@@ -29,6 +32,10 @@ from corpusdelta.services.analysis_llm import AnalysisLLMError, OllamaAnalysisCl
 from corpusdelta.services.interpretation_identity import (
     deterministic_interpretation_input_fingerprint,
     requested_interpretation_fingerprint,
+)
+from corpusdelta.services.level2_observations import (
+    SubstantiveContradictionClassification,
+    build_level2_observation_projection,
 )
 
 
@@ -139,6 +146,86 @@ def validated_synthesis(interpretation: ComparisonInterpretation) -> Level2Compa
         raise InterpretationPresentationError(
             "Stored interpretation synthesis is invalid"
         ) from error
+
+
+def grounded_observation_responses(
+    interpretation: ComparisonInterpretation,
+    synthesis: Level2ComparisonSynthesis,
+    packets: Sequence[InterpretationPacket],
+) -> list[InterpretationGroundedObservationResponse]:
+    if synthesis.schema_version < 2:
+        return []
+
+    referenced_ids = {
+        observation_id
+        for theme in synthesis.major_themes
+        if isinstance(theme, Level2GroundedTheme)
+        for observation_id in theme.observation_ids
+    }
+    if not referenced_ids:
+        return []
+
+    summaries: list[Level2PacketSummary] = []
+    for packet in packets:
+        if packet.interpretation_id != interpretation.id:
+            raise InterpretationPresentationError(
+                "Stored Level 1 observation belongs to another interpretation"
+            )
+        if packet.status != "READY" or not packet.result:
+            continue
+        try:
+            result = Level1PacketInterpretation.model_validate(packet.result)
+        except ValueError as error:
+            raise InterpretationPresentationError(
+                "Stored Level 1 observation authority is invalid"
+            ) from error
+        summaries.append(
+            Level2PacketSummary(
+                packet_key=packet.packet_key,
+                sequence=packet.sequence,
+                priority=packet.priority,
+                headline=result.headline,
+                assessment=result.assessment,
+                materiality=result.materiality,
+                claims=result.claims,
+                contradictions=result.contradictions,
+                uncertainties=result.uncertainties,
+                limitations=result.limitations,
+            )
+        )
+
+    authority = build_level2_observation_projection(summaries).authority_by_id
+    missing = referenced_ids - authority.keys()
+    if missing:
+        raise InterpretationPresentationError(
+            "Stored Level 2 themes reference unavailable Level 1 observations"
+        )
+
+    responses: list[InterpretationGroundedObservationResponse] = []
+    for observation_id in sorted(referenced_ids):
+        item = authority[observation_id]
+        observation = item.observation
+        responses.append(
+            InterpretationGroundedObservationResponse(
+                observation_id=observation_id,
+                packet_key=item.packet_key,
+                kind=item.kind,
+                statement=observation.statement,
+                confidence=observation.confidence,
+                caveat=observation.caveat,
+                contradiction_classification=(
+                    cast(
+                        SubstantiveContradictionClassification,
+                        observation.classification,
+                    )
+                    if isinstance(observation, InterpretationContradiction)
+                    else None
+                ),
+                evidence_reference_count=len(observation.evidence_ids),
+                numeric_reference_count=len(observation.numeric_fact_ids),
+            )
+        )
+    return responses
 
 
 def packet_response(

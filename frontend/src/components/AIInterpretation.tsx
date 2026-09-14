@@ -16,6 +16,7 @@ import {
   type InterpretationPacketList,
   type InterpretationResultResponse,
   type InterpretationStatusResponse,
+  type Level2GroundedTheme,
 } from '../api/interpretations'
 
 const packetPageSize = 6
@@ -74,6 +75,23 @@ function evidenceLabel(evidence: InterpretationEvidence): string {
   return `${evidence.side} · ${pages}`
 }
 
+const evidenceSideOrder: Record<InterpretationEvidence['side'], number> = { SOURCE: 0, TARGET: 1 }
+
+// Presentation only: CorpusDelta's canonical temporal direction is source -> target, so cited
+// evidence always renders SOURCE first, then TARGET. Within a side, order by the earliest page,
+// then document item reference, then id so the layout is deterministic regardless of citation order.
+function canonicalEvidenceOrder(items: InterpretationEvidence[]): InterpretationEvidence[] {
+  const firstPage = (evidence: InterpretationEvidence) =>
+    evidence.page_numbers.length ? Math.min(...evidence.page_numbers) : Number.POSITIVE_INFINITY
+  return [...items].sort(
+    (left, right) =>
+      evidenceSideOrder[left.side] - evidenceSideOrder[right.side] ||
+      firstPage(left) - firstPage(right) ||
+      (left.doc_item_refs[0] ?? '').localeCompare(right.doc_item_refs[0] ?? '') ||
+      left.id.localeCompare(right.id),
+  )
+}
+
 function CitationEvidence({ evidence }: { evidence: InterpretationEvidence }) {
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
@@ -88,10 +106,12 @@ function PacketClaim({ claim, packet }: { claim: InterpretationClaim; packet: In
     () => new Map(packet.evidence.map((evidence) => [evidence.id, evidence])),
     [packet.evidence],
   )
-  const citedEvidence = claim.evidence_ids.flatMap((id) => {
-    const evidence = evidenceById.get(id)
-    return evidence ? [evidence] : []
-  })
+  const citedEvidence = canonicalEvidenceOrder(
+    claim.evidence_ids.flatMap((id) => {
+      const evidence = evidenceById.get(id)
+      return evidence ? [evidence] : []
+    }),
+  )
 
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-900/55 p-3">
@@ -160,26 +180,116 @@ function GenerationProgress({ status }: { status: InterpretationStatusResponse }
   )
 }
 
+function SynthesisCoverage({ result }: { result: InterpretationResultResponse }) {
+  const coverage = result.synthesis.coverage
+  const bounded = coverage.synthesis_scope === 'BOUNDED' || coverage.packets_omitted > 0
+  const offered = coverage.observations_offered ?? null
+  const available = coverage.observations_available ?? null
+  const grouped = result.grounded_observations.length
+  return (
+    <>
+      {bounded && (
+        <div className="mt-5 rounded-lg border border-amber-900/70 bg-amber-950/20 p-3 text-xs leading-5 text-amber-100">
+          <p className="font-medium">Bounded synthesis</p>
+          <p className="mt-1 text-amber-200/90">
+            The grouping model was offered {coverage.packets_included} of {coverage.packets_available} validated packets
+            {offered !== null && available !== null ? ` (${offered} of ${available} validated observations)` : ''}.
+            Omitted Level 1 authority was not synthesized; it remains available in the Level 1 evidence views below.
+          </p>
+        </div>
+      )}
+      <div className="mt-5 grid gap-2 rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs text-slate-400 sm:grid-cols-2 lg:grid-cols-4">
+        <p><span className="text-slate-200">Packets used:</span> {coverage.packets_included}/{coverage.packets_available}</p>
+        <p><span className="text-slate-200">Packets omitted:</span> {coverage.packets_omitted + coverage.upstream_omitted_packet_count}</p>
+        {offered !== null && (
+          <p><span className="text-slate-200">Observations grouped:</span> {grouped}/{offered}{available !== null && available !== offered ? ` of ${available} validated` : ''}</p>
+        )}
+        <p><span className="text-slate-200">Completed:</span> {formatDate(result.completed_at)}</p>
+      </div>
+    </>
+  )
+}
+
 function Synthesis({ result }: { result: InterpretationResultResponse }) {
   const synthesis = result.synthesis
+  const observationsById = new Map(
+    result.grounded_observations.map((observation) => [observation.observation_id, observation]),
+  )
+  const groundedThemes = synthesis.major_themes.filter(
+    (theme): theme is Level2GroundedTheme => typeof theme !== 'string',
+  )
+  const legacyThemes = synthesis.major_themes.filter((theme): theme is string => typeof theme === 'string')
+  const grounded = synthesis.schema_version >= 2
   return (
     <div className="mt-5 rounded-xl border border-cyan-900/70 bg-slate-950/65 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Comparison synthesis</p>
-          <h4 className="mt-2 text-lg font-semibold text-white">{synthesis.headline}</h4>
+          <h4 className="mt-2 text-lg font-semibold text-white">
+            {synthesis.headline ?? 'Validated findings grouped by theme'}
+          </h4>
+          {grounded && (
+            <p className="mt-1 text-xs text-slate-500">
+              Theme titles are grouping labels. Every statement below is a validated Level 1 observation resolved from stored evidence.
+            </p>
+          )}
         </div>
-        <span className={`rounded-full border px-3 py-1 text-xs font-medium ${assessmentClasses(synthesis.overall_assessment)}`}>
-          {prettyLabel(synthesis.overall_assessment)}
-        </span>
+        {synthesis.overall_assessment && (
+          <span className={`rounded-full border px-3 py-1 text-xs font-medium ${assessmentClasses(synthesis.overall_assessment)}`}>
+            {prettyLabel(synthesis.overall_assessment)}
+          </span>
+        )}
       </div>
 
-      {synthesis.major_themes.length > 0 && (
+      {legacyThemes.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
-          {synthesis.major_themes.map((theme) => (
+          {legacyThemes.map((theme) => (
             <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300" key={theme}>
               {theme}
             </span>
+          ))}
+        </div>
+      )}
+
+      {groundedThemes.length > 0 && (
+        <div className="mt-5 grid gap-4">
+          {groundedThemes.map((theme, themeIndex) => (
+            <section
+              className="rounded-lg border border-slate-800 bg-slate-900/45 p-4"
+              key={`${theme.title}-${themeIndex}`}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300">Major theme</p>
+              <h5 className="mt-1 font-medium text-white">{theme.title}</h5>
+              <div className="mt-3 grid gap-3">
+                {theme.observation_ids.map((observationId) => {
+                  const observation = observationsById.get(observationId)
+                  if (!observation) {
+                    return null
+                  }
+                  return (
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/55 p-3" key={observationId}>
+                      <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+                        <span>{prettyLabel(observation.kind)}</span>
+                        <span>·</span>
+                        <span>{observation.confidence} confidence</span>
+                        <span>·</span>
+                        <span>{observation.evidence_reference_count} evidence ref{observation.evidence_reference_count === 1 ? '' : 's'}</span>
+                        {observation.numeric_reference_count > 0 && <><span>·</span><span>{observation.numeric_reference_count} numeric ref{observation.numeric_reference_count === 1 ? '' : 's'}</span></>}
+                      </div>
+                      <p className="mt-2 text-sm leading-6 text-slate-200">{observation.statement}</p>
+                      {observation.contradiction_classification && (
+                        <p className="mt-2 text-xs text-violet-200">Classification: {prettyLabel(observation.contradiction_classification)}</p>
+                      )}
+                      {observation.caveat && <p className="mt-2 text-xs text-amber-200">Caveat: {observation.caveat}</p>}
+                      <details className="mt-2 text-xs text-slate-500">
+                        <summary className="cursor-pointer">Observation details</summary>
+                        <p className="mt-1 font-mono">{observation.packet_key} · {observation.observation_id}</p>
+                      </details>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
           ))}
         </div>
       )}
@@ -227,11 +337,7 @@ function Synthesis({ result }: { result: InterpretationResultResponse }) {
         </div>
       )}
 
-      <div className="mt-5 grid gap-2 rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs text-slate-400 sm:grid-cols-3">
-        <p><span className="text-slate-200">Packets used:</span> {synthesis.coverage.packets_included}/{synthesis.coverage.packets_available}</p>
-        <p><span className="text-slate-200">Packets omitted:</span> {synthesis.coverage.packets_omitted + synthesis.coverage.upstream_omitted_packet_count}</p>
-        <p><span className="text-slate-200">Completed:</span> {formatDate(result.completed_at)}</p>
-      </div>
+      <SynthesisCoverage result={result} />
     </div>
   )
 }

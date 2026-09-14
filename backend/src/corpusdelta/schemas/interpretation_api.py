@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from corpusdelta.schemas.interpretation import (
     Level1PacketInterpretation,
@@ -107,11 +107,33 @@ class InterpretationPacketList(BaseModel):
     limit: int
 
 
+class InterpretationGroundedObservationResponse(BaseModel):
+    observation_id: str
+    packet_key: str
+    kind: Literal["CLAIM", "CONTRADICTION"]
+    statement: str
+    confidence: Literal["HIGH", "MEDIUM", "LOW"]
+    caveat: str | None
+    contradiction_classification: (
+        Literal[
+            "APPARENT_TENSION",
+            "APPARENT_CONTRADICTION",
+            "INSUFFICIENT_EVIDENCE",
+        ]
+        | None
+    )
+    evidence_reference_count: int
+    numeric_reference_count: int
+
+
 class InterpretationResultResponse(BaseModel):
     comparison_id: uuid.UUID
     interpretation_id: uuid.UUID
     currentness: InterpretationCurrentness
     synthesis: Level2ComparisonSynthesis
+    grounded_observations: list[InterpretationGroundedObservationResponse] = Field(
+        default_factory=list
+    )
     provenance: InterpretationProvenanceResponse
     metrics: dict[str, Any]
     packet_count: int

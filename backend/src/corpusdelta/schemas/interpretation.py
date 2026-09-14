@@ -168,6 +168,12 @@ class Level2SynthesisCoverage(BaseModel):
     omitted_packet_keys: list[str] = Field(default_factory=list)
     upstream_omitted_packet_count: int = Field(ge=0)
     upstream_omitted_item_count: int = Field(ge=0)
+    # Observation-level coverage is deterministic and only present for schema-v2 grounded
+    # synthesis. Legacy schema-v1 records predate the observation catalog and leave it null.
+    observations_available: int | None = Field(default=None, ge=0)
+    observations_offered: int | None = Field(default=None, ge=0)
+    observations_omitted: int | None = Field(default=None, ge=0)
+    synthesis_scope: Literal["COMPLETE", "BOUNDED"] | None = None
 
     @model_validator(mode="after")
     def validate_counts(self) -> Self:
@@ -180,6 +186,26 @@ class Level2SynthesisCoverage(BaseModel):
         all_keys = [*self.included_packet_keys, *self.omitted_packet_keys]
         if len(all_keys) != len(set(all_keys)):
             raise ValueError("synthesis coverage packet keys must be unique")
+
+        observation_fields = (
+            self.observations_available,
+            self.observations_offered,
+            self.observations_omitted,
+            self.synthesis_scope,
+        )
+        if any(value is None for value in observation_fields):
+            if any(value is not None for value in observation_fields):
+                raise ValueError("observation coverage fields must be supplied together")
+            return self
+        assert self.observations_available is not None
+        assert self.observations_offered is not None
+        assert self.observations_omitted is not None
+        if self.observations_available != self.observations_offered + self.observations_omitted:
+            raise ValueError("observations_available must equal offered plus omitted observations")
+        bounded = self.packets_omitted > 0 or self.observations_omitted > 0
+        expected_scope = "BOUNDED" if bounded else "COMPLETE"
+        if self.synthesis_scope != expected_scope:
+            raise ValueError(f"synthesis_scope must be {expected_scope} for this coverage")
         return self
 
 
@@ -200,6 +226,25 @@ class Level2PacketSummary(BaseModel):
     limitations: list[str] = Field(default_factory=list)
 
 
+class Level2ObservationCatalogEntry(BaseModel):
+    """Compact model-facing identity for one substantive validated Level 1 observation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    observation_id: str = Field(pattern=r"^l1obs:[0-9a-f]{64}$")
+    packet_key: str = Field(min_length=1, max_length=512)
+    kind: Literal["CLAIM", "CONTRADICTION"]
+    statement: str = Field(min_length=1, max_length=1200)
+    contradiction_classification: (
+        Literal[
+            "APPARENT_TENSION",
+            "APPARENT_CONTRADICTION",
+            "INSUFFICIENT_EVIDENCE",
+        ]
+        | None
+    ) = None
+
+
 class Level2SynthesisInput(BaseModel):
     """Bounded comparison-level input built only from validated Level 1 outputs."""
 
@@ -211,20 +256,59 @@ class Level2SynthesisInput(BaseModel):
     deterministic_summary: dict[str, Any]
     packet_build_coverage: PacketBuildCoverage
     packets: list[Level2PacketSummary] = Field(min_length=1)
+    observation_catalog: list[Level2ObservationCatalogEntry] = Field(default_factory=list)
     coverage: Level2SynthesisCoverage
 
 
+class Level2GroundedTheme(BaseModel):
+    """Qualitative Level 2 grouping grounded in validated Level 1 observations.
+
+    The title is a presentation/grouping label, never independent factual authority.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=300)
+    observation_ids: list[str] = Field(default_factory=list)
+
+
+class Level2GroupedThemes(BaseModel):
+    """The complete model-facing schema-v2 Level 2 contract: grouping only.
+
+    Everything else in the persisted synthesis (coverage, claims, contradictions,
+    schema version) is deterministic envelope data that the model never emits.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    major_themes: list[Level2GroundedTheme] = Field(default_factory=list)
+
+
 class Level2ComparisonSynthesis(BaseModel):
-    """Strict structured-output contract for one temporal comparison synthesis."""
+    """Persisted/API contract for one temporal comparison synthesis.
+
+    Schema v1 (legacy, read-only) carries model-authored headline, assessment, string
+    themes, claims, and contradictions. Schema v2 carries grounded theme objects from the
+    model plus a deterministic envelope; headline and overall_assessment are null because
+    they are not AI authority in the grounded contract.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     schema_version: int = Field(ge=1)
-    headline: str = Field(min_length=1, max_length=300)
-    overall_assessment: Literal["IMPROVEMENT", "REGRESSION", "MIXED", "NEUTRAL", "UNCERTAIN"]
-    major_themes: list[str] = Field(default_factory=list)
+    headline: str | None = Field(default=None, min_length=1, max_length=300)
+    overall_assessment: (
+        Literal["IMPROVEMENT", "REGRESSION", "MIXED", "NEUTRAL", "UNCERTAIN"] | None
+    ) = None
+    major_themes: list[str | Level2GroundedTheme] = Field(default_factory=list)
     claims: list[InterpretationClaim] = Field(default_factory=list)
     contradictions: list[InterpretationContradiction] = Field(default_factory=list)
     uncertainties: list[str] = Field(default_factory=list)
     coverage: Level2SynthesisCoverage
     limitations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_legacy_shape(self) -> Self:
+        if self.schema_version < 2 and (self.headline is None or self.overall_assessment is None):
+            raise ValueError("schema-v1 synthesis requires headline and overall_assessment")
+        return self

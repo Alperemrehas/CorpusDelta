@@ -5,7 +5,6 @@ from corpusdelta.schemas.interpretation import (
     InterpretationClaim,
     InterpretationContradiction,
     Level1PacketInterpretation,
-    Level2ComparisonSynthesis,
     NumericFact,
     PacketEvidence,
 )
@@ -147,29 +146,5 @@ def normalize_level1_traceability(
             ),
             "uncertainties": _qualitative_entries_without_numeric_literals(output.uncertainties),
             "limitations": _qualitative_entries_without_numeric_literals(output.limitations),
-        }
-    )
-
-
-def normalize_level2_traceability(
-    output: Level2ComparisonSynthesis,
-    *,
-    evidence_by_id: Mapping[uuid.UUID, PacketEvidence],
-    numeric_facts_by_id: Mapping[str, NumericFact],
-) -> Level2ComparisonSynthesis:
-    """Bind Level 2 comparison-item IDs to inherited evidence and numeric facts."""
-
-    return output.model_copy(
-        update={
-            "claims": _normalize_observations(
-                output.claims,
-                evidence_by_id=evidence_by_id,
-                numeric_facts_by_id=numeric_facts_by_id,
-            ),
-            "contradictions": _normalize_observations(
-                output.contradictions,
-                evidence_by_id=evidence_by_id,
-                numeric_facts_by_id=numeric_facts_by_id,
-            ),
         }
     )

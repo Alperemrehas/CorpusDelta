@@ -39,6 +39,8 @@ export interface Level1PacketInterpretation {
   limitations: string[]
 }
 
+export type Level2SynthesisScope = 'COMPLETE' | 'BOUNDED'
+
 export interface Level2SynthesisCoverage {
   packets_available: number
   packets_included: number
@@ -47,18 +49,41 @@ export interface Level2SynthesisCoverage {
   omitted_packet_keys: string[]
   upstream_omitted_packet_count: number
   upstream_omitted_item_count: number
+  // Deterministic observation-level coverage; null on legacy schema-v1 records.
+  observations_available?: number | null
+  observations_offered?: number | null
+  observations_omitted?: number | null
+  synthesis_scope?: Level2SynthesisScope | null
+}
+
+export interface Level2GroundedTheme {
+  title: string
+  observation_ids: string[]
 }
 
 export interface Level2ComparisonSynthesis {
   schema_version: number
-  headline: string
-  overall_assessment: InterpretationAssessment
-  major_themes: string[]
+  // Null for schema-v2 grounded synthesis: neither field is AI authority in that contract.
+  headline: string | null
+  overall_assessment: InterpretationAssessment | null
+  major_themes: Array<string | Level2GroundedTheme>
   claims: InterpretationClaim[]
   contradictions: InterpretationContradiction[]
   uncertainties: string[]
   coverage: Level2SynthesisCoverage
   limitations: string[]
+}
+
+export interface InterpretationGroundedObservation {
+  observation_id: string
+  packet_key: string
+  kind: 'CLAIM' | 'CONTRADICTION'
+  statement: string
+  confidence: InterpretationConfidence
+  caveat: string | null
+  contradiction_classification: Exclude<InterpretationContradiction['classification'], 'NONE'> | null
+  evidence_reference_count: number
+  numeric_reference_count: number
 }
 
 export interface InterpretationPacketProgress {
@@ -156,6 +181,7 @@ export interface InterpretationResultResponse {
   interpretation_id: string
   currentness: InterpretationCurrentness
   synthesis: Level2ComparisonSynthesis
+  grounded_observations: InterpretationGroundedObservation[]
   provenance: InterpretationProvenance
   metrics: Record<string, unknown>
   packet_count: number

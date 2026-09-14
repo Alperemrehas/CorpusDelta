@@ -48,7 +48,10 @@ def make_packet() -> AnalysisPacket:
             page_numbers=[10],
             doc_item_refs=["#/texts/1"],
             locator={},
-            snapshot={"excerpt": "Performance results in the baseline report."},
+            snapshot={
+                "heading": "3.12 Baseline procedure",
+                "excerpt": "Sections 3.12 and 3.14 describe the baseline procedure.",
+            },
         ),
         PacketEvidence(
             id=section_target_evidence,
@@ -61,7 +64,10 @@ def make_packet() -> AnalysisPacket:
             page_numbers=[12],
             doc_item_refs=["#/texts/2"],
             locator={},
-            snapshot={"excerpt": "Performance results in the target report."},
+            snapshot={
+                "heading": "3.14 Revised procedure",
+                "excerpt": "Sections 3.12 and 3.14 describe the revised procedure.",
+            },
         ),
         PacketEvidence(
             id=numeric_source_evidence,
@@ -184,6 +190,88 @@ def test_valid_claim_passes_with_authoritative_numeric_fact_and_evidence() -> No
     assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "Section 3.12 changed.",
+        "Sections 3.12 and 3.14 were renumbered.",
+    ],
+)
+def test_grounded_structural_references_are_not_quantitative(statement: str) -> None:
+    packet = make_packet()
+    finding = packet.findings[0]
+    claim = InterpretationClaim(
+        statement=statement,
+        comparison_item_ids=[finding.comparison_item_id],
+        evidence_ids=finding.evidence_ids,
+        confidence="HIGH",
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+def test_typed_heading_references_are_structural_without_numeric_guessing() -> None:
+    packet = make_packet()
+    finding = packet.findings[0]
+    claim = InterpretationClaim(
+        statement="The procedure moved from 3.12 to 3.14.",
+        comparison_item_ids=[finding.comparison_item_id],
+        evidence_ids=finding.evidence_ids,
+        confidence="HIGH",
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+@pytest.mark.parametrize(
+    "statement, unsupported",
+    [
+        ("Section 9.99 changed.", "9.99"),
+        ("Sections 3.12 and 9.99 were renumbered.", "9.99"),
+    ],
+)
+def test_uncited_structural_references_are_rejected(statement: str, unsupported: str) -> None:
+    packet = make_packet()
+    finding = packet.findings[0]
+    claim = InterpretationClaim(
+        statement=statement,
+        comparison_item_ids=[finding.comparison_item_id],
+        evidence_ids=finding.evidence_ids,
+        confidence="HIGH",
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    with pytest.raises(
+        InterpretationValidationError, match="uncited structural reference"
+    ) as error:
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+    assert unsupported in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "Success increased to 3.12%.",
+        "Latency decreased to 3.14 seconds.",
+    ],
+)
+def test_quantitative_context_is_not_treated_as_a_structural_reference(statement: str) -> None:
+    packet = make_packet()
+    finding = packet.findings[0]
+    claim = InterpretationClaim(
+        statement=statement,
+        comparison_item_ids=[finding.comparison_item_id],
+        evidence_ids=finding.evidence_ids,
+        confidence="HIGH",
+    )
+    output = valid_output(packet).model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="unsupported numeric literal"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
 def test_unknown_evidence_id_is_rejected() -> None:
     packet = make_packet()
     output = valid_output(packet)
@@ -251,6 +339,196 @@ def test_unsupported_numeric_literal_is_rejected() -> None:
 
     with pytest.raises(InterpretationValidationError, match="85%"):
         InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def packet_with_numeric_change(*, source: str, target: str, delta: str) -> AnalysisPacket:
+    packet = make_packet()
+    fact = packet.numeric_facts[0].model_copy(
+        update={
+            "source_raw": source,
+            "target_raw": target,
+            "source_value": source,
+            "target_value": target,
+            "absolute_delta": delta,
+            "relative_percentage_change": None,
+            "relative_percentage_change_display": None,
+            "percentage_point_delta": None,
+            "percentage_point_delta_display": None,
+        }
+    )
+    return packet.model_copy(update={"numeric_facts": [fact]})
+
+
+def output_with_numeric_statement(
+    packet: AnalysisPacket, statement: str
+) -> Level1PacketInterpretation:
+    fact = packet.numeric_facts[0]
+    claim = InterpretationClaim(
+        statement=statement,
+        comparison_item_ids=[fact.comparison_item_id],
+        evidence_ids=fact.evidence_ids,
+        numeric_fact_ids=[fact.numeric_fact_id],
+        confidence="HIGH",
+    )
+    return valid_output(packet).model_copy(update={"claims": [claim]})
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "The value decreased from 80 to 30.",
+        "The value decreased by 50.",
+    ],
+)
+def test_authoritative_negative_direction_is_accepted(statement: str) -> None:
+    packet = packet_with_numeric_change(source="80", target="30", delta="-50")
+    output = output_with_numeric_statement(packet, statement)
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+@pytest.mark.parametrize(
+    "statement, issue",
+    [
+        ("The value increased from 80 to 30.", "authoritative direction is decrease"),
+        ("The value increased by 50.", "authoritative direction is decrease"),
+        ("The value decreased from 30 to 80.", "reverses source/target ordering"),
+        ("The value decreased by 49.", "unauthorized change magnitude"),
+    ],
+)
+def test_direction_order_and_magnitude_contradictions_are_rejected(
+    statement: str, issue: str
+) -> None:
+    packet = packet_with_numeric_change(source="80", target="30", delta="-50")
+    output = output_with_numeric_statement(packet, statement)
+
+    with pytest.raises(InterpretationValidationError) as error:
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+    assert issue in str(error.value)
+
+
+def test_positive_direction_is_checked_against_authoritative_delta() -> None:
+    packet = packet_with_numeric_change(source="30", target="80", delta="50")
+    accepted = output_with_numeric_statement(packet, "The value increased from 30 to 80.")
+    rejected = output_with_numeric_statement(packet, "The value decreased from 30 to 80.")
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, accepted) is accepted
+    with pytest.raises(InterpretationValidationError, match="authoritative direction is increase"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, rejected)
+
+
+def test_zero_delta_rejects_directional_language() -> None:
+    packet = packet_with_numeric_change(source="30", target="30", delta="0")
+    output = output_with_numeric_statement(packet, "The value increased from 30 to 30.")
+
+    with pytest.raises(InterpretationValidationError, match="authoritative delta is zero"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_caveat_uses_the_same_direction_validation() -> None:
+    packet = packet_with_numeric_change(source="30", target="80", delta="50")
+    output = output_with_numeric_statement(packet, "The value increased from 30 to 80.")
+    claim = output.claims[0].model_copy(update={"caveat": "The value may have decreased."})
+    output = output.model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match=r"claim\[0\]\.caveat"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_contradiction_uses_the_same_direction_validation() -> None:
+    packet = packet_with_numeric_change(source="30", target="80", delta="50")
+    fact = packet.numeric_facts[0]
+    contradiction = InterpretationContradiction(
+        classification="APPARENT_TENSION",
+        statement="The value decreased from 30 to 80.",
+        comparison_item_ids=[fact.comparison_item_id],
+        evidence_ids=fact.evidence_ids,
+        numeric_fact_ids=[fact.numeric_fact_id],
+        confidence="LOW",
+    )
+    output = valid_output(packet).model_copy(
+        update={"claims": [], "contradictions": [contradiction]}
+    )
+
+    with pytest.raises(InterpretationValidationError, match=r"contradiction\[0\]"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_directional_language_with_multiple_matching_facts_fails_closed() -> None:
+    packet = packet_with_numeric_change(source="80", target="30", delta="-50")
+    fact = packet.numeric_facts[0]
+    second_fact = fact.model_copy(update={"numeric_fact_id": "numeric:second-generic-fact"})
+    packet = packet.model_copy(
+        update={
+            "numeric_facts": [fact, second_fact],
+            "numeric_fact_ids": [fact.numeric_fact_id, second_fact.numeric_fact_id],
+        }
+    )
+    output = output_with_numeric_statement(packet, "The value decreased from 80 to 30.")
+    claim = output.claims[0].model_copy(
+        update={"numeric_fact_ids": [fact.numeric_fact_id, second_fact.numeric_fact_id]}
+    )
+    output = output.model_copy(update={"claims": [claim]})
+
+    with pytest.raises(InterpretationValidationError, match="cannot be bound unambiguously"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+@pytest.mark.parametrize(
+    "source,target,delta,statement",
+    [
+        ("80", "30", "-50", "The value decreased by 62.5%."),
+        ("20", "35", "15", "The value increased by 75%."),
+    ],
+)
+def test_model_derived_percentage_is_not_authorized(
+    source: str, target: str, delta: str, statement: str
+) -> None:
+    packet = packet_with_numeric_change(source=source, target=target, delta=delta)
+    output = output_with_numeric_statement(packet, statement)
+
+    with pytest.raises(
+        InterpretationValidationError, match="not explicitly present in cited deterministic"
+    ):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
+
+
+def test_explicit_authoritative_relative_percentage_is_allowed() -> None:
+    packet = make_packet()
+    output = output_with_numeric_statement(packet, "Reported success increased by 10.96%.")
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+def test_equal_magnitudes_from_multiple_cited_facts_fail_closed() -> None:
+    packet = packet_with_numeric_change(source="10", target="20", delta="10")
+    first = packet.numeric_facts[0]
+    second = first.model_copy(
+        update={
+            "numeric_fact_id": "numeric:second-generic-fact",
+            "source_raw": "50",
+            "target_raw": "40",
+            "source_value": "50",
+            "target_value": "40",
+            "absolute_delta": "-10",
+        }
+    )
+    packet = packet.model_copy(
+        update={
+            "numeric_facts": [first, second],
+            "numeric_fact_ids": [first.numeric_fact_id, second.numeric_fact_id],
+        }
+    )
+    output = output_with_numeric_statement(packet, "The value increased by 10.")
+    ambiguous_claim = output.claims[0].model_copy(
+        update={"numeric_fact_ids": [first.numeric_fact_id, second.numeric_fact_id]}
+    )
+    ambiguous = output.model_copy(update={"claims": [ambiguous_claim]})
+
+    with pytest.raises(InterpretationValidationError, match="not explicitly and unambiguously"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, ambiguous)
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
 
 
 def test_percentage_and_percentage_point_units_are_not_interchangeable() -> None:
@@ -401,6 +679,37 @@ def test_uncited_headline_rejects_invented_calendar_year() -> None:
         InterpretationOutputValidator(settings()).validate_level1(
             packet, output, allowed_years=[2025, 2026]
         )
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "Section 3.12 baseline procedure revised",
+        "Baseline procedure moved under 3.12",
+    ],
+)
+def test_headline_may_name_structure_grounded_in_packet_evidence(headline: str) -> None:
+    packet = make_packet()
+    output = valid_output(packet).model_copy(update={"headline": headline})
+
+    assert InterpretationOutputValidator(settings()).validate_level1(packet, output) is output
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "Section 9.99 baseline procedure revised",
+        "Baseline success rose to 3.12%",
+        "Baseline procedure duration fell to 3.12 seconds",
+        "Three procedures changed across 12 sections",
+    ],
+)
+def test_headline_rejects_ungrounded_or_quantitative_numeric_literals(headline: str) -> None:
+    packet = make_packet()
+    output = valid_output(packet).model_copy(update={"headline": headline})
+
+    with pytest.raises(InterpretationValidationError, match="headline contains uncited numeric"):
+        InterpretationOutputValidator(settings()).validate_level1(packet, output)
 
 
 def test_caveat_numeric_literals_use_the_same_authoritative_boundary() -> None:

@@ -8,6 +8,7 @@ from corpusdelta.schemas.interpretation import (
     AnalysisPacket,
     InterpretationClaim,
     Level1PacketInterpretation,
+    Level2GroundedTheme,
     NumericFact,
     PacketBuildCoverage,
     PacketEvidence,
@@ -126,7 +127,7 @@ def _source() -> Level1SynthesisSource:
         packet_input_fingerprint="c" * 64,
     )
     interpretation = Level1PacketInterpretation(
-        schema_version=1,
+        schema_version=get_settings().analysis_schema_version,
         packet_key=packet.packet_key,
         headline="Reported OBJ-121 success increased",
         assessment="IMPROVEMENT",
@@ -187,6 +188,11 @@ def test_real_gpt_oss_level2_comparison_synthesis() -> None:
     assert result.output.schema_version == settings.analysis_schema_version
     assert result.output.coverage == context.synthesis_input.coverage
     assert result.call_count <= settings.analysis_repair_attempts + 1
-    allowed_evidence = set(context.evidence_by_id)
-    for claim in result.output.claims:
-        assert set(claim.evidence_ids) <= allowed_evidence
+    assert result.output.claims == []
+    assert result.output.contradictions == []
+    catalog_ids = {item.observation_id for item in context.synthesis_input.observation_catalog}
+    assert result.output.major_themes
+    for theme in result.output.major_themes:
+        assert isinstance(theme, Level2GroundedTheme)
+        assert theme.observation_ids
+        assert set(theme.observation_ids) <= catalog_ids

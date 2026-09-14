@@ -19,6 +19,8 @@ class NumericToken:
     raw: str
     value: Decimal
     kind: NumericKind
+    start: int
+    end: int
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,19 @@ _NUMBER_RE = re.compile(
     re.IGNORECASE,
 )
 _CALENDAR_YEAR_RE = re.compile(r"(?<!\d)(?P<year>(?:19|20)\d{2})(?!\d)")
+_STRUCTURAL_REFERENCE_RE = re.compile(
+    r"\b(?:sections?|subsections?|clauses?|paragraphs?|chapters?|tables?|figures?|"
+    r"appendices|appendix|items?)\s+"
+    r"(?P<references>\d+(?:\.\d+)+(?:\s*(?:,|and|&)\s*\d+(?:\.\d+)+)*)",
+    re.IGNORECASE,
+)
+_REFERENCE_NUMBER_RE = re.compile(r"\d+(?:\.\d+)+")
+_QUANTITATIVE_UNIT_RE = re.compile(
+    r"^\s*(?:%|percent\b|percentage\s+points?\b|pp\b|milliseconds?\b|seconds?\b|"
+    r"minutes?\b|hours?\b|days?\b|bytes?\b|kilobytes?\b|megabytes?\b|gigabytes?\b|"
+    r"meters?\b|kilometers?\b|grams?\b|kilograms?\b|degrees?\b)",
+    re.IGNORECASE,
+)
 
 
 def extract_numeric_tokens(statement: str) -> list[NumericToken]:
@@ -81,7 +96,15 @@ def extract_numeric_tokens(statement: str) -> list[NumericToken]:
             kind = NumericKind.PERCENT
         else:
             kind = NumericKind.NUMBER
-        tokens.append(NumericToken(raw=match.group(0).strip(), value=value, kind=kind))
+        tokens.append(
+            NumericToken(
+                raw=match.group(0).strip(),
+                value=value,
+                kind=kind,
+                start=match.start(),
+                end=match.end(),
+            )
+        )
         occupied_spans.append(match.span())
 
     # The general numeric regex intentionally excludes hyphen-adjacent identifiers such as
@@ -96,9 +119,40 @@ def extract_numeric_tokens(statement: str) -> list[NumericToken]:
                 raw=match.group("year"),
                 value=Decimal(match.group("year")),
                 kind=NumericKind.NUMBER,
+                start=match.start(),
+                end=match.end(),
             )
         )
-    return tokens
+    return sorted(tokens, key=lambda token: (token.start, token.end))
+
+
+def structural_reference_tokens(statement: str) -> tuple[NumericToken, ...]:
+    """Return explicitly marked decimal structural references, excluding quantitative uses."""
+
+    tokens_by_span = {
+        (token.start, token.end): token for token in extract_numeric_tokens(statement)
+    }
+    references: list[NumericToken] = []
+    for match in _STRUCTURAL_REFERENCE_RE.finditer(statement):
+        references_start = match.start("references")
+        for reference_match in _REFERENCE_NUMBER_RE.finditer(match.group("references")):
+            start = references_start + reference_match.start()
+            end = references_start + reference_match.end()
+            token = tokens_by_span.get((start, end))
+            if token is None or token.kind != NumericKind.NUMBER:
+                continue
+            if _QUANTITATIVE_UNIT_RE.match(statement[end:]):
+                continue
+            references.append(token)
+    return tuple(references)
+
+
+def has_quantitative_suffix(statement: str, token: NumericToken) -> bool:
+    """Return whether a numeric token carries explicit quantitative unit semantics."""
+
+    return token.kind != NumericKind.NUMBER or bool(
+        _QUANTITATIVE_UNIT_RE.match(statement[token.end :])
+    )
 
 
 def uncited_numeric_literals(value: str) -> tuple[str, ...]:

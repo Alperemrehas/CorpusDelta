@@ -1,14 +1,17 @@
 from dataclasses import dataclass
 
 from corpusdelta.core.config import Settings
-from corpusdelta.schemas.interpretation import Level2ComparisonSynthesis
+from corpusdelta.schemas.interpretation import (
+    Level2ComparisonSynthesis,
+    Level2GroupedThemes,
+    Level2SynthesisInput,
+)
 from corpusdelta.services.analysis_llm import (
     AnalysisGenerationMetrics,
     AnalysisOutputTruncatedError,
     AnalysisStructuredOutputError,
     OllamaAnalysisClient,
 )
-from corpusdelta.services.interpretation_normalization import normalize_level2_traceability
 from corpusdelta.services.interpretation_output_schema import level2_output_schema
 from corpusdelta.services.interpretation_prompts import Level2PromptRenderer
 from corpusdelta.services.interpretation_validation import (
@@ -36,8 +39,35 @@ class Level2SynthesisResult:
     generation_metrics: tuple[AnalysisGenerationMetrics, ...]
 
 
+def deterministic_level2_envelope(
+    settings: Settings,
+    synthesis_input: Level2SynthesisInput,
+    grouping: Level2GroupedThemes,
+) -> Level2ComparisonSynthesis:
+    """Wrap model grouping output in the deterministic schema-v2 envelope.
+
+    Only ``major_themes`` comes from the model. Coverage is copied from the authoritative
+    synthesis input; claims and contradictions are empty because Level 2 inherits Level 1
+    authority through observation IDs instead of re-emitting facts; headline and
+    overall_assessment are null because no deterministic code should fabricate assessment
+    prose and the model is not asked for it.
+    """
+
+    return Level2ComparisonSynthesis(
+        schema_version=settings.analysis_schema_version,
+        headline=None,
+        overall_assessment=None,
+        major_themes=list(grouping.major_themes),
+        claims=[],
+        contradictions=[],
+        uncertainties=[],
+        coverage=synthesis_input.coverage,
+        limitations=[],
+    )
+
+
 class Level2ComparisonSynthesizer:
-    """Generate and validate one comparison-level synthesis."""
+    """Generate and validate one grounded comparison-level synthesis."""
 
     def __init__(
         self,
@@ -58,75 +88,71 @@ class Level2ComparisonSynthesizer:
         *,
         model: ResolvedModel,
     ) -> Level2SynthesisResult:
-        bundle = self.prompt_renderer.render(context.synthesis_input)
+        synthesis_input = context.synthesis_input
+        bundle = self.prompt_renderer.render(synthesis_input)
+        system_message = bundle.messages[0]
         messages = list(bundle.messages)
+        output_schema = level2_output_schema(self.settings, synthesis_input)
         metrics: list[AnalysisGenerationMetrics] = []
         call_count = 0
         last_issues: tuple[str, ...] = ()
         max_calls = self.settings.analysis_repair_attempts + 1
 
         for attempt in range(max_calls):
-            call_count += 1
+            call_count = attempt + 1
             try:
                 generated = self.client.chat_structured(
                     messages,
                     model=model,
-                    output_type=Level2ComparisonSynthesis,
+                    output_type=Level2GroupedThemes,
                     max_output_tokens=(
                         self.settings.analysis_synthesis_max_output_tokens * (4 if attempt else 1)
                     ),
-                    output_schema=level2_output_schema(self.settings, context.synthesis_input),
+                    output_schema=output_schema,
                     think_level="low" if attempt else None,
                 )
             except AnalysisOutputTruncatedError:
                 last_issues = (
-                    "Previous synthesis exceeded the configured structured-output token limit; "
-                    "return a more concise result",
+                    "Previous grouping exceeded the configured structured-output token limit; "
+                    "return a more concise grouping",
                 )
-                if attempt + 1 >= max_calls:
-                    raise Level2SynthesisRejectedError(last_issues) from None
-                messages.append(self.prompt_renderer.repair_message(last_issues))
-                continue
             except AnalysisStructuredOutputError:
                 last_issues = (
-                    "Previous synthesis did not satisfy the required structured-output schema",
+                    "Previous grouping did not satisfy the required structured-output schema",
                 )
-                if attempt + 1 >= max_calls:
-                    raise Level2SynthesisRejectedError(last_issues) from None
-                messages.append(self.prompt_renderer.repair_message(last_issues))
-                continue
+            else:
+                metrics.append(generated.metrics)
+                envelope = deterministic_level2_envelope(
+                    self.settings, synthesis_input, generated.output
+                )
+                try:
+                    validated = self.validator.validate_level2(
+                        synthesis_input,
+                        envelope,
+                        evidence_by_id=context.evidence_by_id,
+                        numeric_facts_by_id=context.numeric_facts_by_id,
+                    )
+                except InterpretationValidationError as error:
+                    last_issues = error.issues
+                else:
+                    return Level2SynthesisResult(
+                        output=validated,
+                        model=generated.model,
+                        call_count=call_count,
+                        repair_count=call_count - 1,
+                        generation_metrics=tuple(metrics),
+                    )
 
-            metrics.append(generated.metrics)
-            normalized_output = normalize_level2_traceability(
-                generated.output.model_copy(
-                    update={
-                        "schema_version": self.settings.analysis_schema_version,
-                        "coverage": context.synthesis_input.coverage,
-                    }
+            if attempt + 1 >= max_calls:
+                break
+            # Repair restarts from the system contract plus a compact repair request that
+            # re-supplies the catalog. The invalid attempt is never echoed back.
+            messages = [
+                system_message,
+                self.prompt_renderer.repair_message(
+                    last_issues,
+                    synthesis_input=synthesis_input,
                 ),
-                evidence_by_id=context.evidence_by_id,
-                numeric_facts_by_id=context.numeric_facts_by_id,
-            )
-            try:
-                validated = self.validator.validate_level2(
-                    context.synthesis_input,
-                    normalized_output,
-                    evidence_by_id=context.evidence_by_id,
-                    numeric_facts_by_id=context.numeric_facts_by_id,
-                )
-            except InterpretationValidationError as error:
-                last_issues = error.issues
-                if attempt + 1 >= max_calls:
-                    raise Level2SynthesisRejectedError(last_issues) from error
-                messages.append(self.prompt_renderer.repair_message(last_issues))
-                continue
-
-            return Level2SynthesisResult(
-                output=validated,
-                model=generated.model,
-                call_count=call_count,
-                repair_count=call_count - 1,
-                generation_metrics=tuple(metrics),
-            )
+            ]
 
         raise Level2SynthesisRejectedError(last_issues)

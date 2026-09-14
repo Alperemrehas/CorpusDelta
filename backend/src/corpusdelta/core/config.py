@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     analysis_max_packets: int = Field(gt=0)
     analysis_packet_max_output_tokens: int = Field(gt=0)
     analysis_synthesis_max_output_tokens: int = Field(gt=0)
+    analysis_synthesis_max_observations: int = Field(default=20, gt=0, le=200)
     analysis_repair_attempts: int = Field(ge=0)
     celery_analysis_queue: str = Field(min_length=1)
     analysis_worker_concurrency: int = Field(gt=0)
