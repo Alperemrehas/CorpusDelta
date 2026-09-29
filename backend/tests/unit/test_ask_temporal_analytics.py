@@ -19,6 +19,14 @@ from corpusdelta.schemas.ask import (
     AskTemporalRankingIntent,
     AskValidationState,
 )
+from corpusdelta.schemas.ask_plan import (
+    AskAuthorityKind,
+    AskIntent,
+    AskPlan,
+    AskPlanReason,
+    AskPlanStatus,
+    AskTemporalScopeKind,
+)
 from corpusdelta.schemas.temporal_analysis import FamilyTemporalAnalysis
 from corpusdelta.schemas.temporal_lineage import (
     NumericPointKind,
@@ -36,12 +44,13 @@ from corpusdelta.services.ask import (
     AskValidationError,
     validate_ask_output,
 )
+from corpusdelta.services.ask_answer_composer import AskAnswerComposer
 from corpusdelta.services.ask_temporal_analytics import (
     AskTemporalAnalyticsService,
     resolve_numeric_series,
     resolve_pattern_metric,
     resolve_temporal_pattern,
-    resolve_temporal_ranking,
+    series_phrase,
 )
 
 
@@ -494,7 +503,7 @@ def test_pattern_full_count_precedes_response_bound() -> None:
     assert coverage.truncated is True
 
 
-def test_pattern_model_bound_does_not_reduce_deterministic_projection() -> None:
+def test_pattern_brief_packet_is_bounded_without_reducing_deterministic_projection() -> None:
     temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
     first = temporal.lineage.numeric_series[0]
     temporal = with_series(
@@ -514,139 +523,46 @@ def test_pattern_model_bound_does_not_reduce_deterministic_projection() -> None:
     )
     assert projection is not None
     analysis = projection.analysis
-    service = AskService(Settings(ask_max_analysis_model_rows=1))
+    plan = AskPlan(
+        intent=AskIntent.TEMPORAL_PATTERN,
+        intent_label="Temporal pattern across editions",
+        authority=AskAuthorityKind.PATTERN_ANALYSIS,
+        authority_label="Deterministic pattern analysis",
+        temporal_scope=AskTemporalScopeKind.MULTI_EDITION,
+        temporal_scope_label="All available editions",
+        resolved_editions=[2024, 2025, 2026],
+        status=AskPlanStatus.READY,
+    )
+    authority = AskAuthority(
+        answer_type=AskAnswerType.NUMERIC_TEMPORAL,
+        scope=AskResolvedScope(
+            mode=AskScopeMode.FAMILY,
+            family_key="annual_report",
+            document_ids=list(documents),
+            years=[2024, 2025, 2026],
+        ),
+        citations=projection.citations,
+        facts=projection.facts,
+        limitations=projection.limitations,
+        analysis=analysis,
+        plan=plan,
+    )
+    authority.brief = AskAnswerComposer().compose(plan, authority)
     aliases = {
         citation.citation_id: f"citation-{index}"
         for index, citation in enumerate(projection.citations, start=1)
     }
-    packet = service._temporal_pattern_model_packet(
+    packet = AskService(Settings())._brief_model_packet(
         "Which entities consistently increased across editions?",
-        analysis,  # type: ignore[arg-type]
-        [
-            citation.model_copy(update={"citation_id": aliases[citation.citation_id]})
-            for citation in projection.citations
-        ],
+        authority,
+        projection.citations,
+        projection.facts,
         aliases,
     )
     assert analysis.coverage.matched_identities == 2  # type: ignore[union-attr]
-    assert len(analysis.matches) == 2  # type: ignore[union-attr]
-    assert len(packet["matches"]) == 1
-
-
-@pytest.mark.parametrize(
-    ("question", "expected"),
-    [
-        (
-            "Which entities had the largest increase for Metric A?",
-            AskTemporalRankingIntent.LARGEST_INCREASE,
-        ),
-        (
-            "Which entities had the biggest increase for Metric A?",
-            AskTemporalRankingIntent.LARGEST_INCREASE,
-        ),
-        (
-            "Which entities had the largest decrease for Metric A?",
-            AskTemporalRankingIntent.LARGEST_DECREASE,
-        ),
-        (
-            "Which entities had the biggest decrease for Metric A?",
-            AskTemporalRankingIntent.LARGEST_DECREASE,
-        ),
-        (
-            "Which entities changed most for Metric A?",
-            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
-        ),
-        (
-            "Which entities changed the most in Metric A across the available editions?",
-            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
-        ),
-        (
-            "Which entities had the largest change in Metric A?",
-            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
-        ),
-        (
-            "Which entities had the biggest change in Metric A?",
-            AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE,
-        ),
-        (
-            "Which entities increased the most in Metric A?",
-            AskTemporalRankingIntent.LARGEST_INCREASE,
-        ),
-        (
-            "Which entities decreased the most in Metric A?",
-            AskTemporalRankingIntent.LARGEST_DECREASE,
-        ),
-    ],
-)
-def test_ranking_resolver_is_bounded_and_conflicts_fail_closed(
-    question: str, expected: AskTemporalRankingIntent
-) -> None:
-    assert resolve_temporal_ranking(question).intent == expected
-    conflict = resolve_temporal_ranking(
-        "Which entities had the largest increase and largest decrease for Metric A?"
-    )
-    assert conflict.intent is None
-    assert conflict.invalid is True
-
-
-@pytest.mark.parametrize(
-    ("intent", "expected"),
-    [
-        (AskTemporalRankingIntent.LARGEST_INCREASE, ["entity b", "entity a"]),
-        (AskTemporalRankingIntent.LARGEST_DECREASE, ["entity c"]),
-        (AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE, ["entity c", "entity b", "entity a"]),
-    ],
-)
-def test_ranking_uses_exact_first_latest_delta_and_stable_order(
-    intent: AskTemporalRankingIntent, expected: list[str]
-) -> None:
-    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
-    first = temporal.lineage.numeric_series[0]
-    bigger = renamed_series(
-        first,
-        identity="b",
-        row="entity b",
-        column="metric a",
-        points=tuple(
-            point.model_copy(update={"value": value, "raw_value": value})
-            for point, value in zip(first.points, ("10", "20", "30"), strict=True)
-        ),
-    )
-    decrease = renamed_series(
-        first,
-        identity="c",
-        row="entity c",
-        column="metric a",
-        trend=NumericTrend.DECREASING,
-        points=tuple(
-            point.model_copy(update={"value": value, "raw_value": value})
-            for point, value in zip(first.points, ("40", "20", "5"), strict=True)
-        ),
-    )
-    temporal = with_series(temporal, decrease, bigger, first)
-    result = AskTemporalAnalyticsService(
-        repository_factory=lambda _session: repository
-    ).build_ranking(
-        MagicMock(spec=Session),
-        temporal,
-        intent,
-        "Which entities changed most for Metric A across editions?",
-        documents,
-        max_rows=25,  # type: ignore[arg-type]
-    )
-    assert result is not None
-    analysis = result.analysis
-    assert analysis.kind == "MULTI_EDITION_CHANGE_RANKING"
-    assert [match.entity_label for match in analysis.matches] == expected  # type: ignore[union-attr]
-    identity_word = "identity" if len(expected) == 1 else "identities"
-    assert analysis.deterministic_summary == (  # type: ignore[union-attr]
-        f"CorpusDelta ranked {len(expected)} complete authoritative {identity_word} "
-        f"for metric a by {intent}."
-    )
-    if intent == AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE:
-        assert analysis.matches[0].signed_delta == "-35"  # type: ignore[union-attr]
-        assert analysis.matches[0].absolute_delta == "35"  # type: ignore[union-attr]
-    assert all(point.evidence for match in analysis.matches for point in match.segment.points)  # type: ignore[union-attr]
+    assert "matches" not in packet["brief"]
+    assert packet["brief"]["shape"] == "PATTERN_ANALYSIS"
+    assert len(packet["brief"]["key_findings"]) == 2
 
 
 def test_ranking_counts_complete_population_before_bounds_and_formats_percent_points() -> None:
@@ -900,7 +816,7 @@ def test_series_resolution_fails_closed_for_ambiguous_candidate() -> None:
     assert resolved is None
 
 
-def test_model_bound_does_not_reduce_deterministic_projection() -> None:
+def test_brief_packet_is_bounded_and_does_not_reduce_deterministic_projection() -> None:
     temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
     projection = AskTemporalAnalyticsService(repository_factory=lambda _session: repository).build(
         MagicMock(spec=Session),
@@ -909,21 +825,59 @@ def test_model_bound_does_not_reduce_deterministic_projection() -> None:
         documents,  # type: ignore[arg-type]
     )
     assert projection is not None
-    service = AskService(Settings(ask_max_analysis_model_rows=1))
+    plan = AskPlan(
+        intent=AskIntent.NUMERIC_SERIES,
+        intent_label="Numeric series across editions",
+        authority=AskAuthorityKind.NUMERIC_SERIES,
+        authority_label="Deterministic numeric series",
+        temporal_scope=AskTemporalScopeKind.MULTI_EDITION,
+        temporal_scope_label="All available editions",
+        resolved_editions=[2024, 2025, 2026],
+        status=AskPlanStatus.READY,
+    )
+    authority = AskAuthority(
+        answer_type=AskAnswerType.NUMERIC_TEMPORAL,
+        scope=AskResolvedScope(
+            mode=AskScopeMode.FAMILY,
+            family_key="annual_report",
+            document_ids=list(documents),
+            years=[2024, 2025, 2026],
+        ),
+        citations=projection.citations,
+        facts=projection.facts,
+        limitations=projection.limitations,
+        analysis=projection.analysis,
+        plan=plan,
+    )
+    authority.brief = AskAnswerComposer().compose(plan, authority)
     aliases = {
         citation.citation_id: f"citation-{index}"
         for index, citation in enumerate(projection.citations, start=1)
     }
 
-    packet = service._temporal_model_packet(
+    packet = AskService(Settings())._brief_model_packet(
         "How did Entity A Metric A evolve?",
-        projection.analysis,
+        authority,
         projection.citations,
+        projection.facts,
         aliases,
     )
 
     assert len(projection.analysis.segments[0].points) == 3
-    assert sum(len(segment["points"]) for segment in packet["segments"]) == 1
+    assert "segments" not in packet["brief"]
+    assert packet["brief"]["direct_answer"] == projection.analysis.deterministic_summary
+    values = [
+        item["value_display"]
+        for block in packet["brief"]["blocks"]
+        if block["kind"] == "EDITION_VALUES"
+        for item in block["items"]
+    ]
+    assert values == ["10", "15", "20"]
+    assert all(
+        value.startswith("citation-")
+        for finding in packet["brief"]["key_findings"]
+        for value in finding["citation_ids"]
+    )
 
 
 def test_boundary_validation_and_model_degradation_preserve_projection() -> None:
@@ -999,6 +953,57 @@ def test_targeted_no_match_returns_scoped_insufficient_authority_without_synthes
     assert response.status == AskStatus.INSUFFICIENT_AUTHORITY
     assert response.answer_type == AskAnswerType.NUMERIC_TEMPORAL
     assert response.analysis is None
+    assert response.plan.intent == AskIntent.NUMERIC_SERIES
+    assert response.plan.reason == AskPlanReason.NO_COMPARABLE_NUMERIC_SERIES
+    assert response.brief.shape == "UNSUPPORTED"
     assert any("selected family and edition scope" in value for value in response.limitations)
     assert any("does not establish" in value for value in response.limitations)
     assert all("absent from the corpus" not in value for value in response.limitations)
+
+
+def test_series_phrase_uses_correct_singular_and_plural_wording() -> None:
+    assert series_phrase(1, "was", "were") == "1 series was"
+    assert series_phrase(3, "was", "were") == "3 series were"
+    assert series_phrase(1, "is", "are") == "1 series is"
+
+
+def test_pattern_and_ranking_summaries_avoid_implementation_terms() -> None:
+    temporal, repository, documents = temporal_fixture(("10", "15", "20"), NumericTrend.INCREASING)
+    service = AskTemporalAnalyticsService(repository_factory=lambda _session: repository)
+    pattern = service.build_pattern(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalPattern.CONSISTENTLY_INCREASING,
+        "Which entities consistently increased across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    ranking = service.build_ranking(
+        MagicMock(spec=Session),
+        temporal,
+        AskTemporalRankingIntent.LARGEST_INCREASE,
+        "Which entities had the largest increase for Metric A across editions?",
+        documents,  # type: ignore[arg-type]
+        max_rows=25,
+    )
+    assert pattern is not None and ranking is not None
+    assert pattern.analysis.deterministic_summary == (
+        "CorpusDelta found 1 complete series that increased in every observed edition."
+    )
+    assert ranking.analysis.deterministic_summary == (
+        "CorpusDelta ranked 1 complete series for metric a by largest increase."
+    )
+    change_fact = next(
+        fact for fact in ranking.facts if fact.fact_type == "TEMPORAL_DERIVED_CHANGE"
+    )
+    assert change_fact.statement == "entity a · metric a: 10 → 20 (+10) from 2024 to 2026."
+    assert change_fact.value == "10"
+    for text in (
+        pattern.analysis.deterministic_summary,
+        ranking.analysis.deterministic_summary,
+        *pattern.limitations,
+        *ranking.limitations,
+    ):
+        assert "identity or identities" not in text
+        assert "M5 trend" not in text
+        assert "LARGEST_" not in text

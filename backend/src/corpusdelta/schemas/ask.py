@@ -4,6 +4,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from corpusdelta.schemas.ask_answer import AskAnswerBrief
+from corpusdelta.schemas.ask_plan import AskPlan
+
 
 class AskScopeMode(StrEnum):
     FAMILY = "FAMILY"
@@ -22,6 +25,8 @@ class AskStatus(StrEnum):
     ANSWERED = "ANSWERED"
     EVIDENCE_ONLY = "EVIDENCE_ONLY"
     INSUFFICIENT_AUTHORITY = "INSUFFICIENT_AUTHORITY"
+    CLARIFICATION_REQUIRED = "CLARIFICATION_REQUIRED"
+    UNSUPPORTED_REQUEST = "UNSUPPORTED_REQUEST"
 
 
 class AskValidationState(StrEnum):
@@ -381,6 +386,8 @@ class AskResponse(BaseModel):
     supporting_evidence: list[AskCitation]
     limitations: list[str]
     validation: AskValidation
+    plan: AskPlan
+    brief: AskAnswerBrief
     analysis: (
         AskNumericTableAnalysis
         | AskMultiEditionChangeRankingAnalysis

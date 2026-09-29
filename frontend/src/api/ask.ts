@@ -2,7 +2,142 @@ const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 export type AskScopeMode = 'FAMILY' | 'DOCUMENTS' | 'ALL_DOCUMENTS'
 export type AskAnswerType = 'DOCUMENT_EVIDENCE' | 'PAIRWISE_CHANGE' | 'TEMPORAL_EVOLUTION' | 'NUMERIC_TEMPORAL'
-export type AskStatus = 'ANSWERED' | 'EVIDENCE_ONLY' | 'INSUFFICIENT_AUTHORITY'
+export type AskStatus = 'ANSWERED' | 'EVIDENCE_ONLY' | 'INSUFFICIENT_AUTHORITY' | 'CLARIFICATION_REQUIRED' | 'UNSUPPORTED_REQUEST'
+
+export type AskIntent = 'DOCUMENT_LOOKUP' | 'STRUCTURED_TABLE_LOOKUP' | 'PAIRWISE_CHANGE' | 'MULTI_EDITION_EVOLUTION' | 'NUMERIC_SERIES' | 'TEMPORAL_PATTERN' | 'CHANGE_RANKING' | 'AMBIGUOUS' | 'UNSUPPORTED'
+export type AskAuthorityKind = 'DOCUMENT_EVIDENCE' | 'STRUCTURED_TABLE' | 'PAIRWISE_COMPARISON' | 'MULTI_EDITION_EVOLUTION' | 'NUMERIC_SERIES' | 'PATTERN_ANALYSIS' | 'CHANGE_RANKING'
+export type AskTemporalScopeKind = 'SINGLE_EDITION' | 'LATEST_PAIR' | 'EXPLICIT_PAIR' | 'MULTI_EDITION' | 'UNSPECIFIED'
+export type AskPlanStatus = 'READY' | 'CLARIFICATION_REQUIRED' | 'UNSUPPORTED'
+export type AskPlanReason =
+  | 'FAMILY_NOT_RESOLVED'
+  | 'EDITION_NOT_AVAILABLE'
+  | 'INSUFFICIENT_EDITIONS'
+  | 'AMBIGUOUS_TEMPORAL_SCOPE'
+  | 'AMBIGUOUS_METRIC'
+  | 'AMBIGUOUS_ENTITY'
+  | 'UNRESOLVED_REFERENCE'
+  | 'UNSUPPORTED_TEMPORAL_SCOPE'
+  | 'AUTHORITY_NOT_AVAILABLE'
+  | 'NO_COMPARABLE_NUMERIC_SERIES'
+  | 'NO_MATCHING_STRUCTURED_ROWS'
+  | 'UNSUPPORTED_INTENT'
+
+export interface AskPlan {
+  intent: AskIntent
+  intent_label: string
+  authority: AskAuthorityKind
+  authority_label: string
+  temporal_scope: AskTemporalScopeKind
+  temporal_scope_label: string
+  family_key: string | null
+  requested_editions: number[]
+  resolved_editions: number[]
+  document_ids: string[]
+  entity_constraints: string[]
+  metric_constraints: string[]
+  pattern: string | null
+  ranking_intent: string | null
+  comparison_id: string | null
+  status: AskPlanStatus
+  reason: AskPlanReason | null
+  execution_reason: AskPlanReason | null
+  actionable_message: string | null
+}
+
+export type AskBriefShape =
+  | 'DOCUMENT_EVIDENCE'
+  | 'STRUCTURED_TABLE'
+  | 'PAIRWISE_COMPARISON'
+  | 'MULTI_EDITION_EVOLUTION'
+  | 'NUMERIC_SERIES'
+  | 'PATTERN_ANALYSIS'
+  | 'CHANGE_RANKING'
+  | 'CLARIFICATION'
+  | 'UNSUPPORTED'
+export type AskSalienceLabel =
+  | 'LARGEST_INCREASE'
+  | 'LARGEST_DECREASE'
+  | 'LARGEST_ABSOLUTE_CHANGE'
+  | 'REVERSAL'
+  | 'PERSISTENT_INCREASE'
+  | 'PERSISTENT_DECREASE'
+  | 'ADDED'
+  | 'REMOVED'
+  | 'NOTABLE_CHANGE'
+  | 'EVIDENCE_GAP'
+export type AskBriefBlockKind =
+  | 'KEY_CHANGES'
+  | 'INCREASES_DECREASES'
+  | 'ADDED_REMOVED_MODIFIED'
+  | 'SOURCE_TARGET_EVIDENCE'
+  | 'EDITION_TIMELINE'
+  | 'TRANSITIONS'
+  | 'STRUCTURAL_EVOLUTION'
+  | 'EDITION_VALUES'
+  | 'SERIES_CONTEXT'
+  | 'PATTERN_MATCHES'
+  | 'RANKED_CHANGES'
+  | 'EXCERPTS'
+  | 'TABLE_ROWS'
+  | 'DOCUMENT_CONTEXT'
+
+export interface AskBriefReference {
+  analysis_kind: string | null
+  table_item_id: string | null
+  fact_ids: string[]
+  series_ids: string[]
+  match_ranks: number[]
+  lineage_ids: string[]
+}
+
+export interface AskBriefFinding {
+  finding_id: string
+  statement: string
+  salience: AskSalienceLabel[]
+  citation_ids: string[]
+  fact_ids: string[]
+}
+
+export interface AskBriefBlockItem {
+  label: string
+  detail: string | null
+  value_display: string | null
+  years: number[]
+  salience: AskSalienceLabel[]
+  citation_ids: string[]
+  fact_ids: string[]
+}
+
+export interface AskBriefBlock {
+  kind: AskBriefBlockKind
+  title: string
+  items: AskBriefBlockItem[]
+  note: string | null
+  reference: AskBriefReference | null
+}
+
+export interface AskBriefCoverage {
+  editions_in_scope: number[]
+  editions_represented: number[]
+  missing_editions: number[]
+  complete: boolean | null
+  bounded: boolean
+  counts: Record<string, number>
+  summary: string
+}
+
+export interface AskAnswerBrief {
+  brief_version: number
+  shape: AskBriefShape
+  headline: string
+  direct_answer: string
+  key_findings: AskBriefFinding[]
+  blocks: AskBriefBlock[]
+  analysis_kind: string | null
+  evidence_ids: string[]
+  coverage: AskBriefCoverage
+  limitations: string[]
+}
 
 export interface AskCitation {
   citation_id: string
@@ -281,6 +416,8 @@ export interface AskResponse {
   limitations: string[]
   validation: { state: 'VALIDATED' | 'MODEL_UNAVAILABLE' | 'VALIDATION_FAILED'; technical_issues: string[] }
   analysis: AskNumericTableAnalysis | AskMultiEditionNumericAnalysis | AskMultiEditionPatternAnalysis | AskMultiEditionChangeRankingAnalysis | null
+  plan: AskPlan
+  brief: AskAnswerBrief
 }
 
 export async function askCorpusDelta(request: {

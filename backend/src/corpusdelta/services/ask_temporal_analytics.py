@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,27 @@ class ResolvedTemporalPattern:
 class ResolvedPatternMetric:
     metric: str | None
     invalid: bool = False
+    candidates: tuple[str, ...] = ()
+
+
+NumericSeriesOutcome = Literal[
+    "RESOLVED",
+    "NO_SERIES",
+    "NO_COLUMN",
+    "MULTIPLE_COLUMNS",
+    "MULTIPLE_ROWS",
+    "ROW_NOT_FOUND",
+]
+
+
+@dataclass(frozen=True)
+class NumericSeriesResolution:
+    """Typed explanation of one deterministic series-identity resolution attempt."""
+
+    outcome: NumericSeriesOutcome
+    resolved: ResolvedNumericSeries | None = None
+    column_candidates: tuple[str, ...] = ()
+    row_candidates: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,6 +140,56 @@ _MATCH_NOISE = {
     "value",
     "values",
 }
+
+# Pure question function words never identify a row or column; treating them as noise keeps
+# residual matching focused on entity terms the user actually named.
+_MATCH_NOISE |= {
+    "what",
+    "are",
+    "is",
+    "was",
+    "were",
+    "the",
+    "of",
+    "a",
+    "which",
+    "in",
+    "to",
+    "do",
+    "does",
+    "show",
+    "me",
+    "tell",
+    "give",
+    "list",
+    "about",
+    "please",
+}
+
+TREND_VERBS = {
+    NumericTrend.INCREASING: "increased",
+    NumericTrend.DECREASING: "decreased",
+    NumericTrend.REVERSAL: "reversed direction",
+    NumericTrend.INDETERMINATE: "showed no single direction",
+}
+TREND_WORDS = {
+    NumericTrend.INCREASING: "increasing",
+    NumericTrend.DECREASING: "decreasing",
+    NumericTrend.REVERSAL: "a reversal",
+    NumericTrend.INDETERMINATE: "indeterminate",
+}
+RANKING_WORDS = {
+    AskTemporalRankingIntent.LARGEST_INCREASE: "largest increase",
+    AskTemporalRankingIntent.LARGEST_DECREASE: "largest decrease",
+    AskTemporalRankingIntent.LARGEST_ABSOLUTE_CHANGE: "largest absolute change",
+}
+
+
+def series_phrase(count: int, singular_verb: str, plural_verb: str) -> str:
+    """Deterministic singular/plural wording for a count of series ("1 series was")."""
+
+    return f"{count} series {singular_verb if count == 1 else plural_verb}"
+
 
 _PATTERN_TRENDS = {
     AskTemporalPattern.CONSISTENTLY_INCREASING: NumericTrend.INCREASING,
@@ -202,9 +273,9 @@ def resolve_pattern_metric(
         if re.search(rf"(?:^| ){re.escape(_normalized(column))}(?: |$)", normalized_question)
     ]
     if len(exact) == 1:
-        return ResolvedPatternMetric(metric=exact[0])
+        return ResolvedPatternMetric(metric=exact[0], candidates=tuple(exact))
     if len(exact) > 1:
-        return ResolvedPatternMetric(metric=None, invalid=True)
+        return ResolvedPatternMetric(metric=None, invalid=True, candidates=tuple(exact))
     explicit = re.search(r"\b(?:for|in|of)\s+(.+?)\s+across\b", normalized_question)
     if explicit and set(explicit.group(1).split()) - _MATCH_NOISE:
         return ResolvedPatternMetric(metric=None, invalid=True)
@@ -236,14 +307,25 @@ def resolve_numeric_series(
     question: str, series: tuple[NumericTemporalSeries, ...]
 ) -> ResolvedNumericSeries | None:
     """Resolve one unique M5 row/metric identity without semantic inference."""
+    return explain_numeric_series_resolution(question, series).resolved
+
+
+def explain_numeric_series_resolution(
+    question: str, series: tuple[NumericTemporalSeries, ...]
+) -> NumericSeriesResolution:
+    """Resolve a series identity and report why resolution stopped, for typed planning."""
     if not series:
-        return None
+        return NumericSeriesResolution(outcome="NO_SERIES")
     columns = sorted({item.normalized_column for item in series})
     column_scores = [(value, _label_score(question, value)) for value in columns]
     best_column_score = max((score for _, score in column_scores), default=0)
     best_columns = [value for value, score in column_scores if score == best_column_score and score]
+    if not best_columns:
+        return NumericSeriesResolution(outcome="NO_COLUMN", column_candidates=tuple(columns))
     if len(best_columns) != 1:
-        return None
+        return NumericSeriesResolution(
+            outcome="MULTIPLE_COLUMNS", column_candidates=tuple(best_columns)
+        )
     selected_column = best_columns[0]
 
     normalized_question = _normalized(question)
@@ -260,13 +342,27 @@ def resolve_numeric_series(
     best_row_score = max((score for _, score in row_scores), default=0)
     best_rows = [value for value, score in row_scores if score == best_row_score and score]
     if residual_terms:
+        if not best_rows:
+            return NumericSeriesResolution(
+                outcome="ROW_NOT_FOUND",
+                column_candidates=(selected_column,),
+                row_candidates=tuple(rows),
+            )
         if len(best_rows) != 1:
-            return None
+            return NumericSeriesResolution(
+                outcome="MULTIPLE_ROWS",
+                column_candidates=(selected_column,),
+                row_candidates=tuple(best_rows),
+            )
         selected_row = best_rows[0]
     elif len(rows) == 1:
         selected_row = rows[0]
     else:
-        return None
+        return NumericSeriesResolution(
+            outcome="MULTIPLE_ROWS",
+            column_candidates=(selected_column,),
+            row_candidates=tuple(rows),
+        )
 
     matching = tuple(
         sorted(
@@ -280,11 +376,18 @@ def resolve_numeric_series(
         )
     )
     if not matching:
-        return None
-    return ResolvedNumericSeries(
-        normalized_row_key=selected_row,
-        normalized_column=selected_column,
-        series=matching,
+        return NumericSeriesResolution(
+            outcome="ROW_NOT_FOUND", column_candidates=(selected_column,)
+        )
+    return NumericSeriesResolution(
+        outcome="RESOLVED",
+        resolved=ResolvedNumericSeries(
+            normalized_row_key=selected_row,
+            normalized_column=selected_column,
+            series=matching,
+        ),
+        column_candidates=(selected_column,),
+        row_candidates=(selected_row,),
     )
 
 
@@ -544,19 +647,19 @@ class AskTemporalAnalyticsService:
         limitations = []
         if excluded:
             limitations.append(
-                f"{excluded} identity or identities were excluded because deterministic "
-                "continuity across every scoped edition was unavailable."
+                f"{series_phrase(excluded, 'was', 'were')} excluded because deterministic "
+                "continuity was unavailable across every scoped edition."
             )
         if omitted:
             limitations.append(
                 "The response is bounded to the configured result limit after complete "
                 "deterministic pattern evaluation; "
-                f"{omitted} matching identity or identities are omitted from this projection."
+                f"{series_phrase(omitted, 'is', 'are')} omitted from this projection."
             )
         metric_text = f" for {metric.metric}" if metric.metric else ""
         summary = (
-            f"CorpusDelta found {len(matched)} complete authoritative identity or identities"
-            f"{metric_text} with M5 trend {requested_trend}."
+            f"CorpusDelta found {len(matched)} complete series{metric_text} that "
+            f"{TREND_VERBS[requested_trend]} in every observed edition."
         )
         analysis = AskMultiEditionPatternAnalysis(
             family_key=temporal.family_key,
@@ -697,10 +800,11 @@ class AskTemporalAnalyticsService:
                     fact_id=f"ranking-change:{item.series_id}",
                     fact_type="TEMPORAL_DERIVED_CHANGE",
                     statement=(
-                        f"{item.normalized_row_key} · {item.normalized_column} changed from "
-                        f"{projected_segment.points[0].value} to "
-                        f"{projected_segment.points[-1].value}; the supplied "
-                        f"first-to-latest change is {signed_display}."
+                        f"{item.normalized_row_key} · {item.normalized_column}: "
+                        f"{projected_segment.points[0].value} → "
+                        f"{projected_segment.points[-1].value} ({signed_display}) from "
+                        f"{projected_segment.points[0].year} to "
+                        f"{projected_segment.points[-1].year}."
                     ),
                     value=str(delta),
                     unit=(
@@ -713,23 +817,22 @@ class AskTemporalAnalyticsService:
         limitations: list[str] = []
         if excluded_continuity:
             limitations.append(
-                f"{excluded_continuity} identity or identities were excluded because complete "
-                "deterministic continuity across every scoped edition was unavailable."
+                f"{series_phrase(excluded_continuity, 'was', 'were')} excluded because "
+                "deterministic continuity was unavailable across every scoped edition."
             )
         if excluded_numeric:
             limitations.append(
-                f"{excluded_numeric} identity or identities were excluded because comparable "
+                f"{series_phrase(excluded_numeric, 'was', 'were')} excluded because comparable "
                 "finite first and latest numeric values were unavailable."
             )
         if omitted:
             limitations.append(
                 "The response is bounded after complete deterministic ranking; "
-                f"{omitted} ranked identity or identities are omitted from this projection."
+                f"{series_phrase(omitted, 'is', 'are')} omitted from this projection."
             )
-        identity_word = "identity" if len(ranked) == 1 else "identities"
         summary = (
-            f"CorpusDelta ranked {len(ranked)} complete authoritative {identity_word} "
-            f"for {metric.metric} by {ranking}."
+            f"CorpusDelta ranked {len(ranked)} complete series for {metric.metric} by "
+            f"{RANKING_WORDS[ranking]}."
         )
         citation_ids = list(dict.fromkeys(item.citation_id for item in citations))
         analysis = AskMultiEditionChangeRankingAnalysis(
@@ -844,8 +947,8 @@ class AskTemporalAnalyticsService:
         if len(segments) == 1 and len(represented) == len(scoped_years) and not boundaries:
             return (
                 f"{selected.normalized_row_key} · {selected.normalized_column} has "
-                f"{len(represented)} authoritative edition values. The M5 trend is "
-                f"{segments[0].trend}."
+                f"{len(represented)} authoritative edition values. The trend across these "
+                f"editions is {TREND_WORDS[NumericTrend(segments[0].trend)]}."
             )
         return (
             f"{selected.normalized_row_key} · {selected.normalized_column} has "

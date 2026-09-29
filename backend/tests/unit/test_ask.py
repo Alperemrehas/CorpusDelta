@@ -25,7 +25,7 @@ from corpusdelta.services.ask import (
     AskAuthority,
     AskService,
     AskValidationError,
-    route_question,
+    strip_citation_aliases,
     validate_ask_output,
 )
 
@@ -60,153 +60,6 @@ def citation(
         comparison_id=comparison_id,
         lineage_id=lineage_id,
         numeric_series_id=numeric_series_id,
-    )
-
-
-@pytest.mark.parametrize(
-    ("question", "selected", "available", "labels", "expected"),
-    [
-        (
-            "Which recommendations involve the organization?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.DOCUMENT_EVIDENCE,
-        ),
-        (
-            "What changed from 2025 to 2026?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.PAIRWISE_CHANGE,
-        ),
-        (
-            "Which entities had Metric A increase from 2025 to 2026?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.PAIRWISE_CHANGE,
-        ),
-        (
-            "Which rows had the largest Metric A result from 2025 to 2026?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.PAIRWISE_CHANGE,
-        ),
-        (
-            "Where was Metric A higher while Metric B was lower in 2025 and 2026?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.PAIRWISE_CHANGE,
-        ),
-        (
-            "How did the topic evolve from 2024 to 2026?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.TEMPORAL_EVOLUTION,
-        ),
-        (
-            "How did completion rate trend across editions?",
-            [],
-            [2024, 2025, 2026],
-            ["completion rate"],
-            AskAnswerType.NUMERIC_TEMPORAL,
-        ),
-        (
-            "Did Entity A Metric A consistently increase across the available editions?",
-            [],
-            [2024, 2025, 2026],
-            ["Entity A Metric A"],
-            AskAnswerType.NUMERIC_TEMPORAL,
-        ),
-        (
-            "How did Outcome A evolve for Entity A across the available editions?",
-            [],
-            [2024, 2025, 2026],
-            ["Entity A Outcome A"],
-            AskAnswerType.NUMERIC_TEMPORAL,
-        ),
-        (
-            "What was the completion rate?",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.DOCUMENT_EVIDENCE,
-        ),
-        (
-            "Tell me about interoperability.",
-            [],
-            [2024, 2025, 2026],
-            [],
-            AskAnswerType.DOCUMENT_EVIDENCE,
-        ),
-    ],
-)
-def test_deterministic_router(
-    question: str,
-    selected: list[int],
-    available: list[int],
-    labels: list[str],
-    expected: AskAnswerType,
-) -> None:
-    assert (
-        route_question(
-            question,
-            selected_years=selected,
-            available_years=available,
-            numeric_series_labels=labels,
-        )
-        == expected
-    )
-
-
-def test_supported_temporal_pattern_precedes_targeted_and_generic_temporal_routes() -> None:
-    assert (
-        route_question(
-            "Which entities consistently increased across the available editions?",
-            selected_years=[],
-            available_years=[2024, 2025, 2026],
-            numeric_series_labels=[],
-            temporal_pattern_requested=True,
-        )
-        == AskAnswerType.NUMERIC_TEMPORAL
-    )
-
-
-def test_supported_temporal_ranking_precedes_pattern_and_targeted_routes() -> None:
-    assert (
-        route_question(
-            "Which entities had the largest increase for Metric A across editions?",
-            selected_years=[],
-            available_years=[2024, 2025, 2026],
-            numeric_series_labels=[],
-            temporal_pattern_requested=True,
-            temporal_ranking_requested=True,
-        )
-        == AskAnswerType.NUMERIC_TEMPORAL
-    )
-    assert (
-        route_question(
-            "What had the largest increase from 2025 to 2026?",
-            selected_years=[],
-            available_years=[2024, 2025, 2026],
-            numeric_series_labels=[],
-            temporal_ranking_requested=True,
-        )
-        == AskAnswerType.PAIRWISE_CHANGE
-    )
-    assert (
-        route_question(
-            "What changed from 2025 to 2026?",
-            selected_years=[],
-            available_years=[2024, 2025, 2026],
-            numeric_series_labels=[],
-            temporal_pattern_requested=True,
-        )
-        == AskAnswerType.PAIRWISE_CHANGE
     )
 
 
@@ -257,6 +110,22 @@ def test_validator_rejects_fabricated_and_out_of_scope_citations() -> None:
     with pytest.raises(AskValidationError, match="outside document scope"):
         validate_ask_output(
             AskModelOutput(answer="Supported.", citation_ids=["chunk:one"]), authority
+        )
+
+
+def test_validator_rejects_unsupported_causal_or_significance_language() -> None:
+    authority = AskAuthority(
+        answer_type=AskAnswerType.DOCUMENT_EVIDENCE,
+        scope=scope(),
+        citations=[citation(excerpt="The evidence records a supported change.")],
+    )
+    with pytest.raises(AskValidationError, match="unsupported causal"):
+        validate_ask_output(
+            AskModelOutput(
+                answer="The change caused a significant improvement.",
+                citation_ids=["chunk:one"],
+            ),
+            authority,
         )
 
 
@@ -593,3 +462,52 @@ def test_no_authority_returns_insufficient_without_database_writes() -> None:
     assert response.supporting_evidence == []
     session.commit.assert_not_called()
     session.flush.assert_not_called()
+
+
+def test_internal_citation_aliases_are_stripped_from_visible_prose() -> None:
+    assert (
+        strip_citation_aliases("Success rose (citation-1, citation-2). Then fell citation-3.")
+        == "Success rose. Then fell."
+    )
+    assert strip_citation_aliases("No aliases here.") == "No aliases here."
+
+
+def test_numeric_temporal_answer_may_repeat_numbers_from_the_deterministic_brief() -> None:
+    from corpusdelta.schemas.ask_answer import (
+        AskAnswerBrief,
+        AskBriefCoverage,
+        AskBriefFinding,
+        AskBriefShape,
+    )
+
+    authority = AskAuthority(
+        answer_type=AskAnswerType.NUMERIC_TEMPORAL,
+        scope=scope(),
+        citations=[citation(citation_id="m5:one", excerpt="Row: 15", numeric_series_id="s")],
+        facts=[
+            AskDeterministicFact(
+                fact_id="numeric:s:2025",
+                fact_type="NUMERIC_POINT",
+                statement="In 2025 the value was 15.",
+                value="15",
+                citation_ids=["m5:one"],
+            )
+        ],
+        brief=AskAnswerBrief(
+            shape=AskBriefShape.PATTERN_ANALYSIS,
+            headline="Pattern across available editions",
+            direct_answer="CorpusDelta found 49 complete identities.",
+            key_findings=[AskBriefFinding(finding_id="f", statement="#1: the value was 15.")],
+            coverage=AskBriefCoverage(summary="49 of 117 complete identities matched"),
+        ),
+    )
+    validate_ask_output(
+        AskModelOutput(
+            answer="49 of 117 identities matched; the value was 15.", citation_ids=["m5:one"]
+        ),
+        authority,
+    )
+    with pytest.raises(AskValidationError, match="unsupported numeric temporal metric '16'"):
+        validate_ask_output(
+            AskModelOutput(answer="The value was 16.", citation_ids=["m5:one"]), authority
+        )

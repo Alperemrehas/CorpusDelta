@@ -223,6 +223,45 @@ MILESTONE ROADMAP
   - v0.2.1 — Application Shell + Information Architecture: COMPLETE
   - v0.2.2 — Grounded Ask CorpusDelta: COMPLETE
   - v0.2.3 — Analytical Ask + Final Integration: COMPLETE
+- v0.4 — Evidence-Aware Ask & Structured Intelligence: IN PROGRESS
+  - v0.4 Slice 1 — AI Interpretation Trust & Validation: COMPLETE
+  - v0.4 Slice 2 — Deterministic Ask Planner + Evidence-Aware Answer Composition: IN ACCEPTANCE
+
+V0.4 SLICE 2 DETERMINISTIC ASK PLANNER + EVIDENCE-AWARE ANSWER COMPOSITION
+
+Ask executes one deterministic pipeline: question → intent and temporal-candidate parsing →
+descriptor catalog → `AskPlanner` → `AskPlan` → exactly one deterministic authority → deterministic
+`AskAnswerBrief` → optional validated model wording → UI. No model participates in planning.
+
+The planner owns intent, temporal scope, edition resolution, authority selection, constraints, and
+eligibility. Operator precedence is fixed: ranking, pattern, numeric series, multi-edition evolution,
+pairwise change, structured lookup, document lookup. Temporal syntax is parsed independently of
+availability (bounded year syntax, ranges, latest/previous editions, multi-edition language) and
+never treats percentages, pages, section identifiers, or ordinary numbers as editions. Failure order
+is contractual: intent → temporal candidates → edition resolution → intent × scope compatibility →
+authority availability → constraint resolution → execution; the first failure wins and is returned
+as a typed `AskPlanReason` with an actionable message. A recognised operator never redirects to a
+broader authority, and no executor falls back to another authority.
+
+Family or document selection is the hard outer scope. Explicit editions in the question take
+precedence, then `scope.years`, then intent-specific defaults (latest READY pair for change
+questions, all family editions for multi-edition analysis). Explicit editions outside the selected
+documents fail as `EDITION_NOT_AVAILABLE` instead of disappearing during retrieval. Exact pair
+execution requires an existing READY comparison; Ask never creates one. Temporal lineage is built
+only for temporal or numeric intents, never for document or structured lookups.
+
+The deterministic Answer Brief is the primary user-visible truth: a direct answer, bounded key
+findings with presentation-only salience labels derived from existing authority (largest increase or
+decrease, reversal, persistent direction, added, removed, notable change, evidence gap),
+authority-specific detail blocks that reference existing analysis identities, evidence references,
+honest coverage, and limitations. The composer never recomputes or reformats values and never
+characterises significance or cause. The optional local model receives only the bounded brief plus
+aliased citations, may improve wording only, and is rejected when it introduces unsupported numbers,
+evidence, completeness claims, continuity across boundaries, or causal and significance language.
+When the model is unavailable or rejected, the same brief is shown as `EVIDENCE_ONLY`. Clarification
+and unsupported plans return `CLARIFICATION_REQUIRED` or `UNSUPPORTED_REQUEST` without retrieval,
+analysis, or synthesis. The Ask page shows the direct answer, key findings, analytical detail,
+evidence, and coverage first; planner enums and identifiers stay under technical details.
 
 V0.2.3 ANALYTICAL ASK
 

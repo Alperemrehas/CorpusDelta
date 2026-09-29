@@ -15,6 +15,13 @@ from corpusdelta.schemas.ask import (
     AskResolvedScope,
     AskScopeMode,
 )
+from corpusdelta.schemas.ask_plan import (
+    AskAuthorityKind,
+    AskIntent,
+    AskPlan,
+    AskPlanStatus,
+    AskTemporalScopeKind,
+)
 from corpusdelta.services.ask import AskAuthority, AskService
 from corpusdelta.services.ask_analytics import (
     AskAnalyticsService,
@@ -22,6 +29,7 @@ from corpusdelta.services.ask_analytics import (
     _requested_metrics,
     _requested_phrases,
 )
+from corpusdelta.services.ask_answer_composer import AskAnswerComposer
 
 
 def predicate_row(
@@ -469,7 +477,7 @@ def test_predicate_filtering_precedes_response_bound() -> None:
     assert coverage.truncated is False
 
 
-def test_compact_model_packet_excludes_full_m4_results_and_preserves_ui_rows() -> None:
+def test_brief_model_packet_excludes_full_m4_results_and_preserves_ui_rows() -> None:
     result = projection()
     analysis = result.analysis
     table = analysis.tables[0]
@@ -487,6 +495,16 @@ def test_compact_model_packet_excludes_full_m4_results_and_preserves_ui_rows() -
         )
         for citation in result.citations
     ]
+    plan = AskPlan(
+        intent=AskIntent.PAIRWISE_CHANGE,
+        intent_label="Change between two editions",
+        authority=AskAuthorityKind.PAIRWISE_COMPARISON,
+        authority_label="Deterministic edition comparison",
+        temporal_scope=AskTemporalScopeKind.EXPLICIT_PAIR,
+        temporal_scope_label="Two named editions",
+        resolved_editions=[2025, 2026],
+        status=AskPlanStatus.READY,
+    )
     authority = AskAuthority(
         answer_type=AskAnswerType.PAIRWISE_CHANGE,
         scope=AskResolvedScope(
@@ -496,20 +514,30 @@ def test_compact_model_packet_excludes_full_m4_results_and_preserves_ui_rows() -
             years=[2025, 2026],
         ),
         citations=result.citations,
+        facts=result.facts,
         analysis=analysis,
+        plan=plan,
     )
+    authority.brief = AskAnswerComposer().compose(plan, authority)
 
-    packet = AskService(Settings(ask_max_analysis_model_rows=1))._analytical_model_packet(
+    packet = AskService(Settings())._brief_model_packet(
         "How did results by region change from 2025 to 2026? Compare Revenue.",
         authority,
-        table,
         model_citations,
+        result.facts,
         aliases,
     )
 
-    assert len(packet["rows"]) == 1
+    assert set(packet) == {"question", "brief", "citations", "facts", "instructions"}
+    assert "rows" not in packet["brief"] and "tables" not in packet["brief"]
     assert len(table.rows) == 2
-    assert "structured_data" not in packet
+    assert packet["brief"]["direct_answer"] == table.deterministic_summary
+    assert all(citation["citation_id"].startswith("citation-") for citation in packet["citations"])
+    assert all(
+        value.startswith("citation-")
+        for finding in packet["brief"]["key_findings"]
+        for value in finding["citation_ids"]
+    )
     assert all("result" not in citation for citation in packet["citations"])
 
 
