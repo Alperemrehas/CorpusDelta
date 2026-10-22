@@ -65,8 +65,8 @@ def add_fixture_document(title: str, text: str, year: int) -> tuple[uuid.UUID, u
 def test_real_embeddinggemma_retrieval_quality() -> None:
     fixtures = [
         add_fixture_document(
-            "Interoperability Findings",
-            "The exercise found incompatible message schemas between coalition command systems.",
+            "Systems Integration Findings",
+            "The audit found incompatible message schemas between two internal record systems.",
             2024,
         ),
         add_fixture_document(

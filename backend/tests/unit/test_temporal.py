@@ -24,20 +24,20 @@ def section(ordinal: int, title: str, *, level: int = 1) -> DocumentSection:
 
 
 def test_heading_normalization_preserves_structural_numbering() -> None:
-    assert structural_heading(" 3.1  Nation—Perspective ") == "3.1 nation-perspective"
-    assert semantic_heading("3.1 Nation Perspective") == "nation perspective"
-    assert semantic_heading("CWIX 2025 Results") == "cwix <year> results"
+    assert structural_heading(" 3.1  Sample—Section ") == "3.1 sample-section"
+    assert semantic_heading("3.1 Sample Section") == "sample section"
+    assert semantic_heading("Annual Report 2025 Results") == "annual report <year> results"
 
 
 def test_alignment_is_one_to_one_and_detects_added_removed() -> None:
     source = [
         section(0, "Source", level=0),
-        section(1, "3.1 Nation Perspective"),
+        section(1, "3.1 Sample Section"),
         section(2, "Old"),
     ]
     target = [
         section(0, "Target", level=0),
-        section(1, "3.2 Nation Perspective"),
+        section(1, "3.2 Sample Section"),
         section(2, "New"),
     ]
     matches = align_sections(

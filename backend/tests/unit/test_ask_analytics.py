@@ -558,9 +558,10 @@ def test_blank_metric_is_not_converted_to_zero() -> None:
 
 
 def test_requested_metric_prefers_exact_header_over_longer_header() -> None:
-    assert _requested_metrics(
-        "Compare Success and Limited Success.", ["success", "limited success"]
-    ) == ["success", "limited success"]
+    assert _requested_metrics("Compare Cost and Cost Variance.", ["cost", "cost variance"]) == [
+        "cost",
+        "cost variance",
+    ]
 
 
 def test_requested_metrics_exclude_following_instruction_clause() -> None:

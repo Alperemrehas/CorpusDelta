@@ -5,9 +5,9 @@
 Status: **POST-POC / NON-BLOCKING FOR M5**
 
 - **M4B-HARDEN-01 — Canonical numeric sign preservation.** The local model may express
-  the magnitude of a negative authoritative relative change without its negative sign, such as
-  emitting `42.86%` for authoritative `-42.86%`. Strict validation correctly rejects it.
-- **M4B-HARDEN-02 — Full strict 22-packet E2E reliability.** Run broader model-compliance
+  the magnitude of a negative authoritative relative change without its negative sign. Strict
+  validation correctly rejects it.
+- **M4B-HARDEN-02 — Full strict end-to-end reliability across all packets.** Run broader model-compliance
   evaluation after the POC and improve reliability without weakening evidence or numeric authority.
 - **M4B-HARDEN-03 — Rejected-generation diagnostics.** Persist or safely capture enough rejected
   generation and repair diagnostics for forensic analysis without reconstructing discarded output.

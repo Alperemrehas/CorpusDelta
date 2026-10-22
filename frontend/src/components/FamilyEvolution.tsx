@@ -89,11 +89,7 @@ function itemLabel(item: ComparisonItem | undefined, kind: string): string {
 }
 
 export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { documents: DocumentSummary[]; initialFamily?: string; onFamilyChange?: (family: string) => void }) {
-  const families = useMemo(() => Array.from(new Set(documents.filter((document) => document.status === 'READY').map((document) => document.family_key))).sort((left, right) => {
-    if (left === 'cwix_recommendations') return -1
-    if (right === 'cwix_recommendations') return 1
-    return left.localeCompare(right)
-  }), [documents])
+  const families = useMemo(() => Array.from(new Set(documents.filter((document) => document.status === 'READY').map((document) => document.family_key))).sort((left, right) => left.localeCompare(right)), [documents])
   const [family, setFamily] = useState(initialFamily ?? '')
   const [analysis, setAnalysis] = useState<FamilyTemporalAnalysis | null>(null)
   const [loading, setLoading] = useState(false)

@@ -1,7 +1,20 @@
+# Local configuration and secrets
 .env
-.DS_Store
-.idea/
-.vscode/
+.env.*
+!.env.example
+
+# Patch and merge artifacts
+*.orig
+*.rej
+
+# Logs and local databases
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.rdb
+
+# Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -10,11 +23,30 @@ __pycache__/
 .coverage
 htmlcov/
 .venv/
+
+# Build output
+build/
 dist/
+frontend/dist/
+*.tsbuildinfo
+
+# Node and Vite
 node_modules/
 frontend/node_modules/
-frontend/dist/
-
-
-# Vite cache
 frontend/.vite/
+
+# Browser and Playwright scratch output
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.cache/
+
+# Agent and editor state
+.claude/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS artifacts
+.DS_Store
+Thumbs.db

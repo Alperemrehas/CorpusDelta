@@ -220,8 +220,7 @@ currentness changes, a new comparison identity is created. Failed comparisons ca
 ## Family evolution POC demo
 
 Start the services and open <http://localhost:5173>. The Family evolution screen derives available
-families from READY documents and selects `m5_poc_demo` first when the generic local POC dataset is
-present.
+families from READY documents and lists them in a stable sorted order; no family is preferred by name.
 
 1. Select `m5_poc_demo`.
 2. Inspect the 2024 → 2025 → 2026 timeline and adjacent comparison states.

@@ -76,7 +76,7 @@ def test_structured_table_evidence_uses_responsibility_rows() -> None:
         page_end=8,
     )
     document = SimpleNamespace(id=uuid.UUID(int=1), title="Generic report", year=2026)
-    section = SimpleNamespace(title="Interface focus area")
+    section = SimpleNamespace(title="Sample focus area")
     execution = MagicMock()
     execution.all.return_value = [(table, document, section)]
     session = MagicMock()
