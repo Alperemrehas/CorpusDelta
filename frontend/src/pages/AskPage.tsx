@@ -1,17 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
 import { askCorpusDelta, type AskResponse, type AskScopeMode } from '../api/ask'
-import { AdvancedDetails } from '../components/AdvancedDetails'
-import { BriefBlocks, CoverageStrip, DirectAnswer, KeyFindings, PlanBanner, TechnicalDetails } from '../components/AskBrief'
+import { BriefBlocks, CoverageStrip, DirectAnswer, EvidenceSection, KeyFindings, PlanBanner, TechnicalDetails } from '../components/AskBrief'
 import { AskAnalyticalResult } from '../components/AskAnalyticalResult'
 import { AskTemporalAnalyticalResult } from '../components/AskTemporalAnalyticalResult'
 import { AskTemporalPatternResult } from '../components/AskTemporalPatternResult'
 import { AskTemporalRankingResult } from '../components/AskTemporalRankingResult'
 import { SemanticSearch } from '../components/SemanticSearch'
+import { Button } from '../components/ui/Button'
+import { Disclosure } from '../components/ui/Disclosure'
+import { numberReferences } from '../components/ui/evidence'
+import { Section, Surface } from '../components/ui/Section'
+import { StateMessage } from '../components/ui/StateMessage'
 import { useDocuments } from '../context/DocumentsContext'
+import { familyLabel } from '../lib/families'
+
+const suggestions = [
+  ['What changed between the last two editions?', 'pairwise change'],
+  ['How did this topic evolve across the available editions?', 'evolution across editions'],
+  ['Which items increased in every edition?', 'temporal pattern'],
+  ['Which items are due in a specific year?', 'document lookup'],
+  ['Who is responsible for a specific recommendation?', 'document lookup'],
+] as const
 
 export function AskPage() {
   const { documents } = useDocuments()
-  const families = useMemo(() => Array.from(new Set(documents.filter((document) => document.status === 'READY').map((document) => document.family_key))).sort(), [documents])
+  const ready = useMemo(() => documents.filter((document) => document.status === 'READY'), [documents])
+  const families = useMemo(() => Array.from(new Set(ready.map((document) => document.family_key))).sort(), [ready])
   const [mode, setMode] = useState<AskScopeMode>('FAMILY')
   const [family, setFamily] = useState('')
   const [selectedDocuments, setSelectedDocuments] = useState<string[]>([])
@@ -19,59 +33,151 @@ export function AskPage() {
   const [result, setResult] = useState<AskResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { if (!family && families.length) setFamily(families[0]) }, [families, family])
-  const suggestions = ['Who is responsible for the recommendations and what are the deadlines?', 'What changed between the last two editions?', 'How did this topic evolve across the available editions?', 'Which recommendations involve a specific organization?', 'Which recommendations are due in a specific year?']
+  useEffect(() => {
+    if (!family && families.length) setFamily(families[0])
+  }, [families, family])
+
   async function submit(event: React.FormEvent) {
-    event.preventDefault(); setLoading(true); setError(null); setResult(null)
-    try { setResult(await askCorpusDelta({ question, scope: { mode, ...(mode === 'FAMILY' ? { family_key: family } : {}), ...(mode === 'DOCUMENTS' ? { document_ids: selectedDocuments } : {}) } })) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Question could not be processed') } finally { setLoading(false) }
+    event.preventDefault()
+    setLoading(true)
+    setError(null)
+    setResult(null)
+    try {
+      setResult(
+        await askCorpusDelta({
+          question,
+          scope: { mode, ...(mode === 'FAMILY' ? { family_key: family } : {}), ...(mode === 'DOCUMENTS' ? { document_ids: selectedDocuments } : {}) },
+        }),
+      )
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The question could not be processed.')
+    } finally {
+      setLoading(false)
+    }
   }
-  return <div className="grid gap-6"><section className="rounded-3xl border border-cyan-900/60 bg-slate-900/75 p-6 sm:p-8"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Grounded questions</p><h2 className="mt-2 text-2xl font-semibold text-white">Ask across your reports</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Answers are synthesized only from bounded CorpusDelta evidence and deterministic comparison authority.</p></div><form className="mt-6 grid gap-4" onSubmit={(event) => void submit(event)}><div className="grid gap-3 md:grid-cols-[14rem_1fr]"><select className="field" value={mode} onChange={(event) => setMode(event.target.value as AskScopeMode)}><option value="FAMILY">Selected family</option><option value="DOCUMENTS">Selected documents</option><option value="ALL_DOCUMENTS">All indexed documents</option></select>{mode === 'FAMILY' && <select className="field" value={family} onChange={(event) => setFamily(event.target.value)}>{families.map((value) => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}</select>}{mode === 'DOCUMENTS' && <select className="field min-h-28" multiple value={selectedDocuments} onChange={(event) => setSelectedDocuments(Array.from(event.target.selectedOptions, (option) => option.value))}>{documents.filter((document) => document.status === 'READY').map((document) => <option key={document.id} value={document.id}>{document.title} · {document.year}</option>)}</select>}{mode === 'ALL_DOCUMENTS' && <p className="self-center text-sm text-slate-400">Search every READY indexed report.</p>}</div><div className="flex gap-3"><input className="field min-w-0 flex-1" required value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about these reports…" /><button className="rounded-lg bg-cyan-300 px-6 py-2 font-semibold text-slate-950 disabled:opacity-40" disabled={loading || (mode === 'FAMILY' && !family) || (mode === 'DOCUMENTS' && !selectedDocuments.length)}>{loading ? 'Grounding…' : 'Ask'}</button></div></form><div className="mt-4 flex flex-wrap gap-2">{suggestions.map((value) => <button className="rounded-full border border-slate-700 px-3 py-1.5 text-left text-xs text-slate-400 hover:border-cyan-700 hover:text-cyan-200" key={value} onClick={() => setQuestion(value)}>{value}</button>)}</div>{error && <p className="mt-5 rounded-lg border border-rose-800 bg-rose-950/30 p-3 text-sm text-rose-200">{error}</p>}</section>{result && <AskResult result={result} />}<details><summary className="cursor-pointer text-sm font-medium text-slate-300">Raw semantic evidence search</summary><div className="mt-4"><SemanticSearch documents={documents} /></div></details></div>
+
+  const disabled = loading || (mode === 'FAMILY' && !family) || (mode === 'DOCUMENTS' && !selectedDocuments.length)
+  const familyEditions = ready.filter((document) => document.family_key === family)
+  const familyYears = familyEditions.map((document) => document.year)
+  const scopeContext =
+    mode === 'FAMILY'
+      ? familyEditions.length
+        ? `Questions run against ${familyEditions.length} ready ${familyEditions.length === 1 ? 'edition' : 'editions'} of ${familyLabel(family)}${familyYears.length > 1 ? `, ${Math.min(...familyYears)} to ${Math.max(...familyYears)}` : ''}.`
+        : 'No ready editions in this family yet.'
+      : mode === 'DOCUMENTS'
+        ? selectedDocuments.length
+          ? `Questions run against ${selectedDocuments.length} selected ${selectedDocuments.length === 1 ? 'document' : 'documents'}.`
+          : 'Select one or more documents.'
+        : `Questions run against ${ready.length} ready ${ready.length === 1 ? 'document' : 'documents'} across ${families.length} ${families.length === 1 ? 'family' : 'families'}.`
+
+  return (
+    <div className="grid min-w-0 gap-6">
+      <Surface padded={false}>
+        <form className="grid gap-4 p-5" onSubmit={(event) => void submit(event)}>
+          <div className="grid gap-3 sm:grid-cols-[13rem_minmax(0,1fr)]">
+            <label className="grid gap-1 text-xs font-medium text-muted">
+              Scope
+              <select className="field font-normal" onChange={(event) => setMode(event.target.value as AskScopeMode)} value={mode}>
+                <option value="FAMILY">One family</option>
+                <option value="DOCUMENTS">Selected documents</option>
+                <option value="ALL_DOCUMENTS">All indexed documents</option>
+              </select>
+            </label>
+            {mode === 'FAMILY' && (
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                Family
+                <select className="field font-normal" onChange={(event) => setFamily(event.target.value)} value={family}>
+                  {families.map((value) => (
+                    <option key={value} value={value}>
+                      {familyLabel(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {mode === 'DOCUMENTS' && (
+              <label className="grid gap-1 text-xs font-medium text-muted">
+                Documents
+                <select className="field min-h-28 font-normal" multiple onChange={(event) => setSelectedDocuments(Array.from(event.target.selectedOptions, (option) => option.value))} value={selectedDocuments}>
+                  {ready.map((document) => (
+                    <option key={document.id} value={document.id}>
+                      {document.year}, {document.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="font-normal">Hold Ctrl or Cmd to pick several.</span>
+              </label>
+            )}
+          </div>
+          <p className="text-xs text-muted" role="status">
+            {scopeContext}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <label className="grid gap-1 text-xs font-medium text-muted">
+              Question
+              <input className="field font-normal" onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about these reports" required value={question} />
+            </label>
+            <Button disabled={disabled} type="submit" variant="primary">
+              {loading ? 'Asking…' : 'Ask'}
+            </Button>
+          </div>
+          {error && <StateMessage kind="error">{error}</StateMessage>}
+          {loading && <StateMessage kind="loading">Planning the question, retrieving evidence, and composing the answer…</StateMessage>}
+        </form>
+        <div className="border-t border-border bg-surface-2 px-5 py-4">
+          <p className="text-xs font-medium text-muted">Try a grounded question</p>
+          <ul className="mt-1.5 grid gap-x-8 gap-y-1 sm:grid-cols-2">
+            {suggestions.map(([value, kind]) => (
+              <li className="flex min-w-0 flex-wrap items-baseline gap-x-2" key={value}>
+                <Button onClick={() => setQuestion(value)} variant="quiet" wrap>
+                  {value}
+                </Button>
+                <span className="text-xs text-muted">{kind}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Surface>
+
+      {result && <AskResult result={result} />}
+
+      <Disclosure summary="Raw semantic evidence search" technical>
+        <Surface className="mt-1">
+          <SemanticSearch documents={documents} />
+        </Surface>
+      </Disclosure>
+    </div>
+  )
 }
 
 function AskResult({ result }: { result: AskResponse }) {
-  const sources = Array.from(new Map([...result.supporting_evidence, ...result.citations].map((source) => [source.citation_id, source])).values())
+  const sources = useMemo(() => Array.from(new Map([...result.supporting_evidence, ...result.citations].map((source) => [source.citation_id, source])).values()), [result])
+  const numbers = useMemo(() => numberReferences(sources), [sources])
   if (result.status === 'CLARIFICATION_REQUIRED' || result.status === 'UNSUPPORTED_REQUEST') {
     return (
-      <section className="grid gap-4 rounded-3xl border border-slate-800 bg-slate-900/65 p-6 sm:p-8">
+      <div className="grid gap-6">
         <PlanBanner brief={result.brief} plan={result.plan} />
         <TechnicalDetails result={result} />
-      </section>
+      </div>
     )
   }
   const analysis = result.analysis
   return (
-    <section className="grid gap-6 rounded-3xl border border-slate-800 bg-slate-900/65 p-6 sm:p-8">
+    <div className="grid min-w-0 gap-6">
       <DirectAnswer result={result} />
-      <KeyFindings brief={result.brief} />
-      {analysis?.kind === 'NUMERIC_TABLE_COMPARISON' && <AskAnalyticalResult analysis={analysis} sources={sources} />}
-      {analysis?.kind === 'MULTI_EDITION_NUMERIC_ANALYSIS' && <AskTemporalAnalyticalResult analysis={analysis} sources={sources} />}
-      {analysis?.kind === 'MULTI_EDITION_PATTERN_ANALYSIS' && <AskTemporalPatternResult analysis={analysis} sources={sources} />}
-      {analysis?.kind === 'MULTI_EDITION_CHANGE_RANKING' && <AskTemporalRankingResult analysis={analysis} sources={sources} />}
-      {!analysis && <BriefBlocks brief={result.brief} sources={sources} />}
-      {result.supporting_evidence.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm font-medium text-slate-300">Show retrieved evidence ({result.supporting_evidence.length})</summary>
-          <div className="mt-4 grid gap-3">
-            {result.supporting_evidence.map((citation) => (
-              <article className="rounded-xl border border-slate-800 bg-slate-950/45 p-4" key={citation.citation_id}>
-                <div className="flex flex-wrap justify-between gap-2">
-                  <p className="text-sm font-medium text-white">{citation.document_title ?? citation.authority_type}{citation.year ? ` · ${citation.year}` : ''}</p>
-                  <span className="text-xs text-slate-500">{citation.page_numbers.length ? `pages ${citation.page_numbers.join(', ')}` : citation.authority_type}</span>
-                </div>
-                {citation.section_title && <p className="mt-1 text-xs text-cyan-300">{citation.section_title}</p>}
-                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-300">{citation.excerpt}</p>
-                {citation.structured_data && (
-                  <AdvancedDetails summary="Structured authority">
-                    <pre className="overflow-auto text-xs text-slate-400">{JSON.stringify(citation.structured_data, null, 2)}</pre>
-                  </AdvancedDetails>
-                )}
-              </article>
-            ))}
-          </div>
-        </details>
+      <KeyFindings brief={result.brief} numbers={numbers} />
+      {analysis && (
+        <Section id="analytical-detail" title="Analytical detail">
+          {analysis.kind === 'NUMERIC_TABLE_COMPARISON' && <AskAnalyticalResult analysis={analysis} numbers={numbers} sources={sources} />}
+          {analysis.kind === 'MULTI_EDITION_NUMERIC_ANALYSIS' && <AskTemporalAnalyticalResult analysis={analysis} numbers={numbers} />}
+          {analysis.kind === 'MULTI_EDITION_PATTERN_ANALYSIS' && <AskTemporalPatternResult analysis={analysis} numbers={numbers} />}
+          {analysis.kind === 'MULTI_EDITION_CHANGE_RANKING' && <AskTemporalRankingResult analysis={analysis} numbers={numbers} />}
+        </Section>
       )}
+      {!analysis && <BriefBlocks brief={result.brief} numbers={numbers} />}
+      <EvidenceSection numbers={numbers} sources={sources} />
       <CoverageStrip brief={result.brief} limitations={result.limitations} />
       <TechnicalDetails result={result} />
-    </section>
+    </div>
   )
 }

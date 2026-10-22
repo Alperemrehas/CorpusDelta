@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { semanticSearch, type SearchResult } from '../api/embeddings'
 import type { DocumentSummary } from '../api/documents'
+import { Button } from './ui/Button'
+import { EvidenceList, EvidenceReference } from './ui/EvidenceReference'
+import { StateMessage } from './ui/StateMessage'
 
 export function SemanticSearch({ documents }: { documents: DocumentSummary[] }) {
   const [query, setQuery] = useState('')
   const [documentId, setDocumentId] = useState('')
   const families = useMemo(() => Array.from(new Set(documents.filter((document) => document.status === 'READY').map((document) => document.family_key))).sort(), [documents])
   const [family, setFamily] = useState('')
-  const [results, setResults] = useState<SearchResult[]>([])
+  const [results, setResults] = useState<SearchResult[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
 
-  useEffect(() => { if (!family && families.length) setFamily(families.includes('cwix_recommendations') ? 'cwix_recommendations' : families[0]) }, [families, family])
+  useEffect(() => {
+    if (!family && families.length) setFamily(families[0])
+  }, [families, family])
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -26,40 +31,76 @@ export function SemanticSearch({ documents }: { documents: DocumentSummary[] }) 
       })
       setResults(response.results)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Search failed')
+      setError(reason instanceof Error ? reason.message : 'Search failed.')
     } finally {
       setSearching(false)
     }
   }
 
   return (
-    <section className="rounded-2xl border border-slate-700 bg-slate-900/70 p-6 lg:col-span-2">
-      <h2 className="text-xl font-semibold text-white">Semantic evidence search</h2>
-      <p className="mt-2 text-sm text-slate-400">Results are supporting source evidence, not a synthesized answer.</p>
-      <form className="mt-4 grid gap-3 lg:grid-cols-[1fr_14rem_16rem_auto]" onSubmit={(event) => void submit(event)}>
-        <input className="field" required value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search report evidence…" />
-        <select className="field" value={family} onChange={(event) => { setFamily(event.target.value); setDocumentId('') }}>
-          <option value="">All families</option>{families.map((value) => <option value={value} key={value}>{value}</option>)}
-        </select>
-        <select className="field" value={documentId} onChange={(event) => setDocumentId(event.target.value)}>
-          <option value="">All documents in scope</option>
-          {documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}
-        </select>
-        <button className="rounded-lg bg-cyan-300 px-5 py-2 font-medium text-slate-950" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+    <div>
+      <p className="measure text-sm text-muted">Nearest-neighbour search over indexed text chunks. Results are supporting evidence, not an answer.</p>
+      <form className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_12rem_14rem_auto] lg:items-end" onSubmit={(event) => void submit(event)}>
+        <label className="grid gap-1 text-xs font-medium text-muted">
+          Query
+          <input className="field font-normal text-graphite" onChange={(event) => setQuery(event.target.value)} placeholder="Search report evidence" required value={query} />
+        </label>
+        <label className="grid gap-1 text-xs font-medium text-muted">
+          Family
+          <select
+            className="field font-normal text-graphite"
+            onChange={(event) => {
+              setFamily(event.target.value)
+              setDocumentId('')
+            }}
+            value={family}
+          >
+            <option value="">All families</option>
+            {families.map((value) => (
+              <option key={value} value={value}>
+                {value.replaceAll('_', ' ')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-medium text-muted">
+          Document
+          <select className="field font-normal text-graphite" onChange={(event) => setDocumentId(event.target.value)} value={documentId}>
+            <option value="">All documents in scope</option>
+            {documents.map((document) => (
+              <option key={document.id} value={document.id}>
+                {document.year}, {document.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button disabled={searching} type="submit">
+          {searching ? 'Searching…' : 'Search'}
+        </Button>
       </form>
-      {error && <p className="mt-3 text-sm text-rose-200">{error}</p>}
-      <div className="mt-5 grid gap-3">
-        {results.map((result) => (
-          <article className="rounded-xl border border-slate-700 bg-slate-950/50 p-4" key={result.chunk_id}>
-            <div className="flex justify-between gap-4 text-sm">
-              <span className="font-medium text-white">#{result.rank} {result.document_title} ({result.year})</span>
-              <span className="font-mono text-cyan-300">{result.similarity.toFixed(4)}</span>
-            </div>
-            <p className="mt-1 text-xs text-slate-400">{result.section_title ?? 'Document root'} · pages {result.page_numbers.join(', ') || '—'}</p>
-            <p className="mt-3 line-clamp-4 text-sm leading-6 text-slate-300">{result.raw_text}</p>
-          </article>
-        ))}
-      </div>
-    </section>
+      {error && (
+        <StateMessage className="mt-3" kind="error">
+          {error}
+        </StateMessage>
+      )}
+      {results && results.length === 0 && (
+        <StateMessage className="mt-3" kind="empty">
+          No indexed chunks matched this query in the selected scope.
+        </StateMessage>
+      )}
+      {results && results.length > 0 && (
+        <EvidenceList className="mt-4">
+          {results.map((result) => (
+            <EvidenceReference
+              excerpt={result.raw_text}
+              index={result.rank}
+              key={result.chunk_id}
+              meta={{ title: result.document_title, year: result.year, pages: result.page_numbers, section: result.section_title ?? 'Document root', extra: `similarity ${result.similarity.toFixed(4)}` }}
+              scope="semantic"
+            />
+          ))}
+        </EvidenceList>
+      )}
+    </div>
   )
 }
