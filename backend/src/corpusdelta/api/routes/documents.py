@@ -181,7 +181,6 @@ def get_document(document_id: uuid.UUID, session: DatabaseSession) -> DocumentDe
     return DocumentDetail(
         **DocumentSummary.model_validate(document).model_dump(),
         original_filename=document.original_filename,
-        error_message=document.error_message,
         processing_started_at=document.processing_started_at,
         processing_completed_at=document.processing_completed_at,
         section_count=counts.sections,

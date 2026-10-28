@@ -9,6 +9,7 @@ from fastapi import HTTPException, UploadFile
 from corpusdelta.api.routes import documents as document_routes
 from corpusdelta.api.routes.documents import (
     delete_failed_document,
+    get_document,
     normalize_family_key,
     validate_upload_metadata,
 )
@@ -78,6 +79,39 @@ def test_manual_retry_clears_terminal_fields() -> None:
     assert document.error_message is None
     assert document.processing_started_at is None
     assert document.processing_completed_at is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error_message"),
+    [
+        (DocumentStatus.READY, None),
+        (DocumentStatus.FAILED, "Generic processing failure"),
+    ],
+)
+def test_document_detail_serializes_error_message_once(
+    monkeypatch: pytest.MonkeyPatch,
+    status: DocumentStatus,
+    error_message: str | None,
+) -> None:
+    document = make_document(status)
+    document.error_message = error_message
+    document.embedding_status = "READY"
+    counts = SimpleNamespace(sections=3, tables=2, chunks=5)
+    monkeypatch.setattr(
+        document_routes,
+        "DocumentRepository",
+        lambda _session: SimpleNamespace(
+            get=lambda _document_id: document,
+            counts=lambda _document_id: counts,
+        ),
+    )
+
+    detail = get_document(document.id, Mock())
+
+    assert detail.id == document.id
+    assert detail.status == status.value
+    assert detail.error_message == error_message
+    assert (detail.section_count, detail.table_count, detail.chunk_count) == (3, 2, 5)
 
 
 def test_failed_document_can_be_removed(monkeypatch: pytest.MonkeyPatch) -> None:
