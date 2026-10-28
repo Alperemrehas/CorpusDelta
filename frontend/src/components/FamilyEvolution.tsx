@@ -1,78 +1,35 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import type { AskTemporalNumericSegment } from '../api/ask'
 import { getComparisonItems, type ComparisonItem } from '../api/comparisons'
 import type { DocumentSummary } from '../api/documents'
-import {
-  getFamilyTemporalAnalysis,
-  type FamilyTemporalAnalysis,
-  type NumericTemporalSeries,
-  type PairState,
-  type TemporalAuthorityReference,
-} from '../api/temporal'
+import { getFamilyTemporalAnalysis, type FamilyTemporalAnalysis, type NumericTemporalSeries, type StructuralTemporalLineage, type TemporalAuthorityReference, type TemporalPair } from '../api/temporal'
+import { SegmentChart } from './AskTemporalAnalyticalResult'
 import { PairInterpretationStatus } from './PairInterpretationStatus'
 import { TemporalEvidenceDrawer } from './TemporalEvidenceDrawer'
+import { Button } from './ui/Button'
+import { CodeBlock, Disclosure } from './ui/Disclosure'
+import { Reading, Readout } from './ui/Readout'
+import { Section, Surface } from './ui/Section'
+import { StateMessage } from './ui/StateMessage'
+import { Pagination, TableFrame, td, tdMuted, tdNum, th, thNum, tr } from './ui/Table'
+import { Tag } from './ui/Tag'
+import { type Tone, changeTone, readable, statusTone, toneTint } from './ui/tone'
+import { familyLabel } from '../lib/families'
+import { plural, yearRange } from '../lib/format'
 
-function readable(value: string): string {
-  return value.toLowerCase().replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase())
-}
+const PAGE_SIZE = 25
+type EventFilter = 'ALL' | 'MODIFIED_ACROSS_EDITIONS' | 'CONTINUED' | 'ADDED' | 'REMOVED' | 'REVIEW'
+type KindFilter = 'ALL' | 'SECTION' | 'TABLE'
 
-function stateClasses(state: PairState): string {
-  if (state === 'READY') return 'border-emerald-700 bg-emerald-950/60 text-emerald-200'
-  if (state === 'MISSING') return 'border-amber-700 bg-amber-950/60 text-amber-200'
-  return 'border-rose-700 bg-rose-950/50 text-rose-200'
-}
-
-function eventClasses(event: string): string {
-  if (event === 'MODIFIED_ACROSS_EDITIONS') return 'border-cyan-800 bg-cyan-950/50 text-cyan-200'
-  if (event === 'ADDED') return 'border-emerald-800 bg-emerald-950/50 text-emerald-200'
-  if (event === 'REMOVED' || event === 'LINEAGE_BREAK') return 'border-rose-800 bg-rose-950/40 text-rose-200'
-  return 'border-slate-700 bg-slate-900 text-slate-300'
-}
-
-function Fingerprint({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <p className="text-[11px] uppercase tracking-[0.14em] text-slate-500">{label}</p>
-      <p className="mt-1 truncate font-mono text-xs text-slate-300" title={value}>{value}</p>
-    </div>
-  )
-}
-
-function NumericChart({ series }: { series: NumericTemporalSeries }) {
-  const plotted = series.points.map((point) => ({ ...point, numeric: Number(point.value) }))
-  const valid = plotted.every((point) => Number.isFinite(point.numeric))
-  if (!valid || plotted.length === 0) return <p className="text-sm text-slate-400">This authoritative series cannot be plotted numerically.</p>
-  const width = 680
-  const height = 220
-  const paddingX = 54
-  const paddingY = 30
-  const values = plotted.map((point) => point.numeric)
-  const minimum = Math.min(...values)
-  const maximum = Math.max(...values)
-  const range = maximum - minimum || 1
-  const coordinates = plotted.map((point, index) => ({
-    ...point,
-    x: plotted.length === 1 ? width / 2 : paddingX + (index * (width - paddingX * 2)) / (plotted.length - 1),
-    y: paddingY + ((maximum - point.numeric) * (height - paddingY * 2)) / range,
-  }))
-
-  return (
-    <div className="overflow-x-auto">
-      <svg className="min-w-[620px]" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${series.normalized_row_key} ${series.normalized_column} ${series.trend.toLowerCase()} trend`}>
-        <line x1={paddingX} x2={width - paddingX} y1={height - paddingY} y2={height - paddingY} stroke="#334155" />
-        {coordinates.length > 1 && <polyline fill="none" stroke="#67e8f9" strokeWidth="3" points={coordinates.map((point) => `${point.x},${point.y}`).join(' ')} />}
-        {coordinates.map((point) => (
-          <g key={`${point.year}-${point.table_id}`}>
-            <circle cx={point.x} cy={point.y} r="6" fill="#67e8f9" stroke="#083344" strokeWidth="3" />
-            <text x={point.x} y={point.y - 14} textAnchor="middle" fill="#e2e8f0" fontSize="13">{point.value}{point.kind === 'PERCENT' ? '%' : ''}</text>
-            <text x={point.x} y={height - 8} textAnchor="middle" fill="#94a3b8" fontSize="12">{point.year}</text>
-          </g>
-        ))}
-      </svg>
-    </div>
-  )
-}
-
-type LineageFilter = 'ALL' | 'MODIFIED_ACROSS_EDITIONS' | 'CONTINUED' | 'ADDED' | 'REMOVED' | 'REVIEW'
+const eventOptions: [EventFilter, string][] = [
+  ['ALL', 'All events'],
+  ['MODIFIED_ACROSS_EDITIONS', 'Modified'],
+  ['CONTINUED', 'Continued'],
+  ['ADDED', 'Added'],
+  ['REMOVED', 'Removed'],
+  ['REVIEW', 'Needs review'],
+]
 
 function itemLabel(item: ComparisonItem | undefined, kind: string): string {
   if (!item) return `${readable(kind)} lineage`
@@ -80,12 +37,83 @@ function itemLabel(item: ComparisonItem | undefined, kind: string): string {
   for (const key of ['target_heading', 'source_heading', 'heading', 'target_caption', 'source_caption', 'caption', 'title']) {
     if (typeof result[key] === 'string' && result[key]) return result[key]
   }
+  const targetPath = Array.isArray(result.target_path) ? result.target_path : []
+  const sourcePath = Array.isArray(result.source_path) ? result.source_path : []
+  const path = (targetPath.length ? targetPath : sourcePath).filter((value): value is string => typeof value === 'string')
+  if (path.length) return path[path.length - 1]
   for (const evidence of item.evidence) {
     for (const key of ['heading', 'caption', 'section_path']) {
       if (typeof evidence.snapshot[key] === 'string' && evidence.snapshot[key]) return String(evidence.snapshot[key])
     }
   }
   return `${readable(kind)} lineage`
+}
+
+function pairLabel(pair: TemporalPair): string {
+  return pair.comparison_state === 'READY' ? 'Ready' : pair.comparison_state === 'MISSING' ? 'Not run' : 'Stale'
+}
+
+/** Editions and the transitions between them, as a wrapping readout rather than a dashboard strip. */
+function Timeline({ analysis }: { analysis: FamilyTemporalAnalysis }) {
+  const pairsBySource = new Map(analysis.timeline.pairs.map((pair) => [pair.source_year, pair]))
+  return (
+    <ol aria-label="Edition timeline" className="flex flex-wrap items-center gap-y-3">
+      {analysis.timeline.editions.map((edition) => {
+        const pair = pairsBySource.get(edition.year)
+        return (
+          <li className="flex items-center" key={edition.document_id}>
+            <Link className="rounded-control border border-border-strong bg-surface px-3 py-1.5 font-mono text-sm font-medium tabular-nums text-graphite hover:border-accent hover:text-accent" to={`/documents/${edition.document_id}`}>
+              {edition.year}
+            </Link>
+            {pair && (
+              <span className="mx-2 flex items-center gap-2">
+                <span aria-hidden="true" className={`h-px w-5 ${pair.comparison_state === 'READY' ? 'bg-border-strong' : 'border-t border-dashed border-border-strong'}`} />
+                <Tag tone={statusTone(pair.comparison_state)}>{pairLabel(pair)}</Tag>
+                {pair.comparison_id && pair.comparison_state === 'READY' && (
+                  <Link className="text-xs font-medium text-accent hover:underline" to={`/compare/${pair.comparison_id}`}>
+                    Open
+                  </Link>
+                )}
+                <span aria-hidden="true" className={`h-px w-5 ${pair.comparison_state === 'READY' ? 'bg-border-strong' : 'border-t border-dashed border-border-strong'}`} />
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function toSegment(series: NumericTemporalSeries): AskTemporalNumericSegment {
+  const years = series.points.map((point) => point.year)
+  return {
+    series_id: series.series_id,
+    normalized_row_key: series.normalized_row_key,
+    normalized_column: series.normalized_column,
+    first_year: Math.min(...years),
+    last_year: Math.max(...years),
+    trend: series.trend,
+    numeric_kind: series.points[0]?.kind ?? 'NUMBER',
+    points: series.points.map((point) => ({
+      document_id: point.document_id,
+      year: point.year,
+      table_id: point.table_id,
+      value: point.value,
+      raw_value: point.raw_value,
+      numeric_kind: point.kind,
+      comparison_id: point.authority.comparison_id,
+      comparison_item_id: point.authority.comparison_item_id,
+      evidence: [],
+      citation_ids: [],
+    })),
+  }
+}
+
+function lineageState(lineage: StructuralTemporalLineage): { label: string; tone: Tone } {
+  if (lineage.events.some((event) => event.event_type === 'LINEAGE_BREAK')) return { label: 'Needs review', tone: 'uncertain' }
+  const last = lineage.events[lineage.events.length - 1]
+  if (!last) return { label: 'No events', tone: 'neutral' }
+  return { label: readable(last.event_type === 'MODIFIED_ACROSS_EDITIONS' ? 'MODIFIED' : last.event_type), tone: changeTone(last.event_type) }
 }
 
 export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { documents: DocumentSummary[]; initialFamily?: string; onFamilyChange?: (family: string) => void }) {
@@ -96,9 +124,13 @@ export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { 
   const [error, setError] = useState<string | null>(null)
   const [seriesId, setSeriesId] = useState('')
   const [authority, setAuthority] = useState<TemporalAuthorityReference | null>(null)
-  const [filter, setFilter] = useState<LineageFilter>('ALL')
+  const [eventFilter, setEventFilter] = useState<EventFilter>('ALL')
+  const [kindFilter, setKindFilter] = useState<KindFilter>('ALL')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [itemLookup, setItemLookup] = useState<Record<string, ComparisonItem>>({})
-  const [visibleGroups, setVisibleGroups] = useState(8)
+  const [labelsPartial, setLabelsPartial] = useState(false)
 
   useEffect(() => {
     if (!families.length) {
@@ -123,136 +155,418 @@ export function FamilyEvolution({ documents, initialFamily, onFamilyChange }: { 
     }
     setLoading(true)
     setError(null)
+    setLabelsPartial(false)
     let active = true
     void getFamilyTemporalAnalysis(family)
       .then((result) => {
         if (!active) return
         setAnalysis(result)
         setSeriesId(result.lineage.numeric_series[0]?.series_id ?? '')
-        const ids = result.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => pair.comparison_id!)
-        void Promise.all(ids.map((id) => getComparisonItems(id))).then((lists) => {
-          if (active) setItemLookup(Object.fromEntries(lists.flat().map((item) => [item.id, item])))
-        }).catch(() => { if (active) setItemLookup({}) })
+        setPage(0)
+        setExpanded(new Set())
+        const ids = result.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => pair.comparison_id as string)
+        void Promise.all(ids.map((id) => getComparisonItems(id)))
+          .then((lists) => {
+            if (active) setItemLookup(Object.fromEntries(lists.flat().map((item) => [item.id, item])))
+          })
+          .catch(() => {
+            if (active) {
+              setItemLookup({})
+              setLabelsPartial(true)
+            }
+          })
       })
       .catch((reason) => {
         if (!active) return
         setAnalysis(null)
-        setError(reason instanceof Error ? reason.message : 'Temporal analysis is unavailable')
+        setError(reason instanceof Error ? reason.message : 'Temporal analysis is unavailable.')
       })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [family])
 
-  const selectedSeries = analysis?.lineage.numeric_series.find((series) => series.series_id === seriesId) ?? analysis?.lineage.numeric_series[0]
-  const modifications = analysis?.lineage.structural_lineages.reduce((count, lineage) => count + lineage.events.filter((event) => event.event_type === 'MODIFIED_ACROSS_EDITIONS').length, 0) ?? 0
-  const cards = analysis ? [
-    ['Editions', analysis.timeline.editions.length],
-    ['Structural lineages', analysis.lineage.structural_lineages.length],
-    ['Numeric series', analysis.lineage.numeric_series.length],
-    ['Modifications', modifications],
-    ['Breaks', analysis.lineage.breaks.length],
-  ] : []
-  const filteredLineages = analysis?.lineage.structural_lineages.filter((lineage) => {
-    if (filter === 'ALL') return true
-    if (filter === 'REVIEW') return lineage.events.some((event) => event.event_type === 'LINEAGE_BREAK')
-    return lineage.events.some((event) => event.event_type === filter)
-  }) ?? []
-  const groupedLineages = Array.from(filteredLineages.reduce((groups, lineage) => {
-    const reference = lineage.points[0]?.authority.comparison_item_id ?? lineage.events.find((event) => event.authority)?.authority?.comparison_item_id
-    const label = itemLabel(reference ? itemLookup[reference] : undefined, lineage.kind)
-    const values = groups.get(label) ?? []; values.push(lineage); groups.set(label, values); return groups
-  }, new Map<string, typeof filteredLineages>())).sort(([left], [right]) => left.localeCompare(right))
+  const editions = analysis?.timeline.editions ?? []
+  const pairs = analysis?.timeline.pairs ?? []
+  const readyPairs = pairs.filter((pair) => pair.comparison_state === 'READY')
+  const lineages = useMemo(() => analysis?.lineage.structural_lineages ?? [], [analysis])
+  const modifications = lineages.reduce((count, lineage) => count + lineage.events.filter((event) => event.event_type === 'MODIFIED_ACROSS_EDITIONS').length, 0)
+  const breaks = analysis?.lineage.breaks ?? []
+  const numericSeries = analysis?.lineage.numeric_series ?? []
+  const selectedSeries = numericSeries.find((series) => series.series_id === seriesId) ?? numericSeries[0]
+
+  const labelled = useMemo(
+    () =>
+      lineages.map((lineage) => {
+        const reference = lineage.points[0]?.authority.comparison_item_id ?? lineage.events.find((event) => event.authority)?.authority?.comparison_item_id
+        return { lineage, label: itemLabel(reference ? itemLookup[reference] : undefined, lineage.kind), state: lineageState(lineage) }
+      }),
+    [lineages, itemLookup],
+  )
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase()
+    return labelled
+      .filter(({ lineage }) => kindFilter === 'ALL' || lineage.kind === kindFilter)
+      .filter(({ lineage }) => (eventFilter === 'ALL' ? true : eventFilter === 'REVIEW' ? lineage.events.some((event) => event.event_type === 'LINEAGE_BREAK') : lineage.events.some((event) => event.event_type === eventFilter)))
+      .filter(({ label, lineage }) => !needle || label.toLowerCase().includes(needle) || lineage.lineage_id.toLowerCase().includes(needle))
+      .sort((left, right) => left.label.localeCompare(right.label) || left.lineage.lineage_id.localeCompare(right.lineage.lineage_id))
+  }, [labelled, kindFilter, eventFilter, search])
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(page, pageCount - 1)
+  const rows = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
+
+  function toggle(id: string) {
+    setExpanded((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   return (
-    <section className="mt-12 rounded-3xl border border-cyan-900/60 bg-slate-900/75 p-6 shadow-2xl shadow-cyan-950/20 sm:p-8">
-      <div className="flex flex-wrap items-end justify-between gap-5">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">Cumulative corpus evolution</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white">Family evolution</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">Deterministic structure, numeric trends, and source-traceable evidence across every available edition.</p>
-        </div>
-        <label className="grid min-w-64 gap-2 text-xs uppercase tracking-wide text-slate-400">
-          Document family
-          <select className="field normal-case tracking-normal" value={family} onChange={(event) => { const selected = event.target.value; setFamily(selected); onFamilyChange?.(selected) }}>
-            {!families.length && <option value="">No READY families</option>}
-            {families.map((value) => <option key={value} value={value}>{value}</option>)}
-          </select>
-        </label>
-      </div>
+    <div className="grid min-w-0 gap-6">
+      {families.length === 0 && (
+        <Surface>
+          <h2 className="text-lg font-semibold tracking-tight">No families ready for evolution analysis</h2>
+          <p className="measure mt-1 text-sm text-muted">Evolution needs at least one family with ready editions. Upload and process report editions first.</p>
+          <Link className="mt-3 inline-block text-sm font-medium text-accent hover:underline" to="/documents">
+            Go to documents
+          </Link>
+        </Surface>
+      )}
 
-      {!family && <p className="mt-8 rounded-xl border border-slate-800 bg-slate-950/40 p-5 text-sm text-slate-400">Upload and process reports to begin a family timeline.</p>}
-      {loading && <p className="mt-8 text-sm text-slate-400">Loading deterministic family analysis…</p>}
-      {error && <p className="mt-8 rounded-xl border border-rose-800 bg-rose-950/30 p-4 text-sm text-rose-200">{error}</p>}
+      {families.length > 0 && (
+        <Surface>
+          <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted">Family</p>
+              <h2 className="mt-0.5 break-words text-2xl font-semibold tracking-tight">{familyLabel(family)}</h2>
+            </div>
+            <label className="grid gap-1 text-xs font-medium text-muted">
+              Switch family
+              <select
+                className="field min-w-56 font-normal"
+                onChange={(event) => {
+                  const selected = event.target.value
+                  setFamily(selected)
+                  onFamilyChange?.(selected)
+                }}
+                value={family}
+              >
+                {families.map((value) => (
+                  <option key={value} value={value}>
+                    {familyLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {loading && (
+            <StateMessage className="mt-4" kind="loading">
+              Loading deterministic family analysis…
+            </StateMessage>
+          )}
+          {error && (
+            <StateMessage className="mt-4" kind="error">
+              {error} Analysis appears once two editions of the family are ready and compared.
+            </StateMessage>
+          )}
+          {analysis && !loading && (
+            <>
+              <Readout className="mt-5 border-t border-border pt-5">
+                <Reading label="Editions" note={editions.length ? yearRange(editions.map((edition) => edition.year)) : 'none ready'} value={editions.length} />
+                <Reading label="Adjacent comparisons" note={pairs.length ? 'ready' : 'none planned'} value={pairs.length ? `${readyPairs.length} of ${pairs.length}` : '—'} />
+                <Reading label="Structural lineages" note={`${modifications} modified across editions`} value={lineages.length} />
+                <Reading label="Lineage boundaries" note="need review" value={breaks.length} />
+                <Reading label="Numeric series" note="exact values, never interpolated" value={numericSeries.length} />
+              </Readout>
+              {editions.length > 0 && (
+                <div className="mt-5 border-t border-border pt-5">
+                  <p className="mb-3 text-xs font-medium text-muted">Edition timeline</p>
+                  <Timeline analysis={analysis} />
+                </div>
+              )}
+            </>
+          )}
+        </Surface>
+      )}
 
       {analysis && !loading && (
-        <div className="mt-8 grid gap-8">
-          <div className="grid gap-5 rounded-2xl border border-slate-800 bg-slate-950/45 p-5 lg:grid-cols-[1fr_1.4fr]">
-            <div>
-              <p className="text-sm text-slate-400">Family</p>
-              <p className="mt-1 text-2xl font-semibold text-white">{analysis.family_key}</p>
-              <p className="mt-2 text-sm text-emerald-300">Deterministic analysis · version {analysis.lineage.temporal_lineage_version}</p>
-              <p className="mt-1 text-sm text-slate-400">{analysis.timeline.editions.length ? `${analysis.timeline.editions[0].year}–${analysis.timeline.editions.at(-1)?.year}` : 'No editions'}</p>
-            </div>
-            <div className="grid min-w-0 gap-4">
-              <Fingerprint label="Temporal plan fingerprint" value={analysis.timeline.temporal_plan_fingerprint} />
-              <Fingerprint label="Temporal lineage fingerprint" value={analysis.lineage.temporal_lineage_fingerprint} />
-            </div>
-          </div>
+        <>
+          <Section
+            aside={
+              <>
+                <label className="sr-only" htmlFor="lineage-search">
+                  Search lineages
+                </label>
+                <input
+                  className="field w-48 font-normal"
+                  id="lineage-search"
+                  onChange={(event) => {
+                    setSearch(event.target.value)
+                    setPage(0)
+                  }}
+                  placeholder="Search by label"
+                  type="search"
+                  value={search}
+                />
+                <label className="sr-only" htmlFor="lineage-kind">
+                  Kind
+                </label>
+                <select
+                  className="field font-normal"
+                  id="lineage-kind"
+                  onChange={(event) => {
+                    setKindFilter(event.target.value as KindFilter)
+                    setPage(0)
+                  }}
+                  value={kindFilter}
+                >
+                  <option value="ALL">Sections and tables</option>
+                  <option value="SECTION">Sections</option>
+                  <option value="TABLE">Tables</option>
+                </select>
+                <label className="sr-only" htmlFor="lineage-events">
+                  Event type
+                </label>
+                <select
+                  className="field font-normal"
+                  id="lineage-events"
+                  onChange={(event) => {
+                    setEventFilter(event.target.value as EventFilter)
+                    setPage(0)
+                  }}
+                  value={eventFilter}
+                >
+                  {eventOptions.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            }
+            description={`${plural(lineages.length, 'lineage')} traced across editions by deterministic section and table alignment.${labelsPartial ? ' Some labels could not be resolved, so generic kind labels are shown.' : ''}`}
+            flush
+            id="structural-lineage"
+            title="Structural lineage"
+          >
+            {lineages.length === 0 && <StateMessage className="px-5 py-4" kind="empty">No structural lineages are available for this family.</StateMessage>}
+            {lineages.length > 0 && filtered.length === 0 && <StateMessage className="px-5 py-4" kind="empty">No lineages match the current filters.</StateMessage>}
+            {filtered.length > 0 && (
+              <>
+                <TableFrame caption="Structural lineages" captionHidden>
+                  <thead>
+                    <tr>
+                      <th className={th} scope="col">Lineage</th>
+                      <th className={th} scope="col">Kind</th>
+                      <th className={th} scope="col">Editions</th>
+                      <th className={th} scope="col">State</th>
+                      <th className={th} scope="col">Events</th>
+                      <th className={thNum} scope="col">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ lineage, label, state }) => {
+                      const isOpen = expanded.has(lineage.lineage_id)
+                      const years = lineage.points.map((point) => point.year)
+                      return (
+                        <Fragment key={lineage.lineage_id}>
+                          <tr className={`${tr} ${isOpen ? 'bg-accent-tint/40' : ''}`}>
+                            <td className={`${td} min-w-56 break-words font-medium`}>{label}</td>
+                            <td className={tdMuted}>{readable(lineage.kind)}</td>
+                            <td className={`${td} whitespace-nowrap font-mono text-xs tabular-nums`}>{years.length ? yearRange(years) : '—'}</td>
+                            <td className={td}>
+                              <Tag tone={state.tone}>{state.label}</Tag>
+                            </td>
+                            <td className={td}>
+                              <span className="flex flex-wrap gap-1.5">
+                                {lineage.events.map((event, index) => {
+                                  const content = (
+                                    <>
+                                      <span className="font-mono tabular-nums">{event.year}</span> {readable(event.event_type === 'MODIFIED_ACROSS_EDITIONS' ? 'MODIFIED' : event.event_type).toLowerCase()}
+                                    </>
+                                  )
+                                  return event.authority ? (
+                                    <button
+                                      className={`inline-flex items-center gap-1 rounded-tag px-2 py-0.5 text-xs font-medium transition-colors duration-100 hover:underline ${toneTint[changeTone(event.event_type)]}`}
+                                      key={`${event.year}-${event.event_type}-${index}`}
+                                      onClick={() => setAuthority(event.authority)}
+                                      title="Open evidence"
+                                      type="button"
+                                    >
+                                      {content}
+                                    </button>
+                                  ) : (
+                                    <Tag key={`${event.year}-${event.event_type}-${index}`} tone={changeTone(event.event_type)}>
+                                      {content}
+                                    </Tag>
+                                  )
+                                })}
+                              </span>
+                            </td>
+                            <td className={`${td} whitespace-nowrap text-right`}>
+                              <Button aria-controls={`lineage-${lineage.lineage_id}`} aria-expanded={isOpen} onClick={() => toggle(lineage.lineage_id)} size="sm" variant="quiet">
+                                {isOpen ? 'Hide' : 'Show'}
+                              </Button>
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr id={`lineage-${lineage.lineage_id}`}>
+                              <td className="border-b border-border bg-surface-2 px-4 py-4" colSpan={6}>
+                                <p className="text-xs font-medium text-muted">Edition progression</p>
+                                <ol className="mt-2 grid gap-1.5">
+                                  {lineage.points.map((point) => (
+                                    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" key={`${point.year}-${point.entity_id}`}>
+                                      <span className="font-mono tabular-nums">{point.year}</span>
+                                      <Tag tone={changeTone(point.m4_change_type)}>{readable(point.m4_change_type)}</Tag>
+                                      <Button onClick={() => setAuthority(point.authority)} size="sm" variant="quiet">
+                                        Evidence
+                                      </Button>
+                                    </li>
+                                  ))}
+                                </ol>
+                                <Disclosure className="mt-3" summary="Technical identity" technical>
+                                  <CodeBlock>{JSON.stringify({ lineage_id: lineage.lineage_id, kind: lineage.kind, entities: lineage.points.map((point) => ({ year: point.year, entity_id: point.entity_id, document_id: point.document_id })) }, null, 2)}</CodeBlock>
+                                </Disclosure>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </TableFrame>
+                <Pagination className="px-4 py-3" label="Lineage pages" onPage={setPage} page={safePage} pageCount={pageCount} />
+              </>
+            )}
+          </Section>
 
-          {analysis.timeline.editions.length === 0 ? <p className="text-sm text-slate-400">This family has no READY editions.</p> : (
-            <div>
-              <h3 className="text-lg font-semibold text-white">Edition timeline</h3>
-              <div className="mt-4 flex items-center gap-3 overflow-x-auto pb-2">
-                {analysis.timeline.editions.map((edition, index) => {
-                  const pair = analysis.timeline.pairs[index]
-                  return (
-                    <div className="contents" key={edition.document_id}>
-                      <div className="min-w-28 rounded-xl border border-slate-700 bg-slate-950 px-5 py-4 text-center">
-                        <p className="text-2xl font-semibold text-white">{edition.year}</p>
-                        <p className="mt-1 text-[10px] uppercase tracking-wide text-slate-500">Edition</p>
-                      </div>
-                      {pair && (
-                        <div className="flex min-w-40 items-center gap-2">
-                          <span className={`h-0.5 flex-1 ${pair.comparison_state === 'READY' ? 'bg-emerald-700' : 'border-t-2 border-dashed border-amber-700'}`} />
-                          <span className={`rounded-full border px-3 py-1 text-[10px] font-semibold ${stateClasses(pair.comparison_state)}`}>{pair.comparison_state}</span>
-                          <span className={`h-0.5 flex-1 ${pair.comparison_state === 'READY' ? 'bg-emerald-700' : 'border-t-2 border-dashed border-amber-700'}`} />
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+          <Section
+            aside={
+              numericSeries.length > 1 ? (
+                <>
+                  <label className="sr-only" htmlFor="numeric-series">
+                    Numeric series
+                  </label>
+                  <select className="field max-w-72 font-normal" id="numeric-series" onChange={(event) => setSeriesId(event.target.value)} value={selectedSeries?.series_id ?? ''}>
+                    {numericSeries.map((series) => (
+                      <option key={series.series_id} value={series.series_id}>
+                        {series.normalized_row_key}, {series.normalized_column}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : undefined
+            }
+            description="Exact stored measurements only. Missing editions are never interpolated."
+            id="numeric-evolution"
+            title="Numeric evolution"
+          >
+            {!selectedSeries && <StateMessage kind="empty">No authoritative numeric series are available for this family.</StateMessage>}
+            {selectedSeries && (
+              <div className="grid gap-5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="text-base font-semibold">
+                    {selectedSeries.normalized_row_key}, {selectedSeries.normalized_column}
+                  </h3>
+                  <Tag>{readable(selectedSeries.trend)}</Tag>
+                  <span className="font-mono text-xs text-muted">{readable(selectedSeries.points[0]?.kind ?? 'NUMBER')}</span>
+                </div>
+                <SegmentChart segments={[toSegment(selectedSeries)]} />
+                <TableFrame caption="Edition values" standalone>
+                  <thead>
+                    <tr>
+                      <th className={th} scope="col">Edition</th>
+                      <th className={thNum} scope="col">Exact value</th>
+                      <th className={th} scope="col">Kind</th>
+                      <th className={th} scope="col">Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedSeries.points.map((point) => (
+                      <tr className={tr} key={`${point.year}-${point.table_id}`}>
+                        <th className={`${td} text-left font-mono font-normal tabular-nums`} scope="row">
+                          {point.year}
+                        </th>
+                        <td className={tdNum}>
+                          {point.value}
+                          {point.kind === 'PERCENT' ? '%' : ''}
+                        </td>
+                        <td className={tdMuted}>{readable(point.kind)}</td>
+                        <td className={td}>
+                          <Button onClick={() => setAuthority(point.authority)} size="sm" variant="quiet">
+                            Open evidence
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableFrame>
               </div>
-            </div>
+            )}
+          </Section>
+
+          {breaks.length > 0 && (
+            <Section description="These deterministic boundaries are not treated as continuous lineage. Each one links to the comparison evidence that defines it." id="lineage-boundaries" title={`${plural(breaks.length, 'lineage boundary', 'lineage boundaries')} need review`} tone="secondary">
+              <ul className="grid gap-2">
+                {breaks.map((value, index) => (
+                  <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" key={`${value.source_year}-${value.target_year}-${index}`}>
+                    <span className="font-mono tabular-nums">
+                      {value.source_year} → {value.target_year}
+                    </span>
+                    <Tag tone="uncertain">{readable(value.break_type)}</Tag>
+                    <span className="text-muted">{readable(value.reason)}</span>
+                    {value.authority && (
+                      <Button onClick={() => setAuthority(value.authority)} size="sm" variant="quiet">
+                        Open evidence
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Section>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {cards.map(([label, value]) => <div className="rounded-xl border border-slate-800 bg-slate-950/45 p-4" key={label}><p className="text-3xl font-semibold text-white">{value}</p><p className="mt-1 text-xs text-slate-400">{label}</p></div>)}
-          </div>
-
-          <div>
-            <div className="flex flex-wrap items-end justify-between gap-4"><div><h3 className="text-lg font-semibold text-white">Structural evolution</h3><p className="mt-1 text-sm text-slate-400">Grouped by the closest deterministic section or table label.</p></div><div className="flex flex-wrap gap-2">{([['ALL', 'All'], ['MODIFIED_ACROSS_EDITIONS', 'Modified'], ['CONTINUED', 'Continued'], ['ADDED', 'Added'], ['REMOVED', 'Removed'], ['REVIEW', 'Requires review']] as const).map(([value, label]) => <button className={`rounded-full border px-3 py-1 text-xs ${filter === value ? 'border-cyan-500 bg-cyan-950 text-cyan-200' : 'border-slate-700 text-slate-400'}`} key={value} onClick={() => { setFilter(value); setVisibleGroups(8) }}>{label}</button>)}</div></div>
-            {analysis.lineage.structural_lineages.length === 0 ? <p className="mt-3 text-sm text-slate-400">No deterministic structural lineages are available.</p> : (
-              <div className="mt-4 grid gap-3">{groupedLineages.slice(0, visibleGroups).map(([label, lineages]) => <details className="rounded-xl border border-slate-800 bg-slate-950/45 p-5" key={label}><summary className="cursor-pointer"><span className="font-medium text-white">{label}</span><span className="ml-3 text-xs text-slate-500">{lineages.length} lineage{lineages.length === 1 ? '' : 's'}</span></summary><div className="mt-4 grid gap-3 md:grid-cols-2">{lineages.map((lineage) => <article className="rounded-lg border border-slate-800 bg-slate-950 p-4" key={lineage.lineage_id}><div className="flex items-center justify-between gap-3"><span className="rounded-full border border-slate-700 px-2.5 py-1 text-xs text-slate-300">{lineage.kind}</span><span className="text-xs text-slate-500">{lineage.points.map((point) => point.year).join(' → ')}</span></div><div className="mt-3 flex flex-wrap gap-2">{lineage.events.map((event, index) => <button className={`rounded-full border px-2.5 py-1 text-[11px] ${eventClasses(event.event_type)} disabled:cursor-default`} disabled={!event.authority} key={`${event.year}-${event.event_type}-${index}`} onClick={() => event.authority && setAuthority(event.authority)}>{event.year} · {readable(event.event_type)}</button>)}</div><details className="mt-3 text-xs text-slate-500"><summary className="cursor-pointer text-slate-400">Entity progression and technical identity</summary><div className="mt-2 grid gap-2">{lineage.points.map((point) => <button className="break-all text-left hover:text-cyan-300" key={`${point.year}-${point.entity_id}`} onClick={() => setAuthority(point.authority)}>{point.year} · {point.entity_id}</button>)}<p className="break-all">Lineage · {lineage.lineage_id}</p></div></details></article>)}</div></details>)}{visibleGroups < groupedLineages.length && <button className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300" onClick={() => setVisibleGroups((value) => value + 8)}>Show more groups ({groupedLineages.length - visibleGroups} remaining)</button>}{groupedLineages.length === 0 && <p className="text-sm text-slate-400">No lineages match this filter.</p>}</div>
+          <Section description="Stored pairwise interpretations are optional model output. They never change the deterministic evolution above." id="evolution-interpretation" title={<span className="inline-flex items-center gap-3">Interpretation <Tag tone="ai">Model output</Tag></span>} tone="secondary">
+            {readyPairs.some((pair) => pair.comparison_id) ? (
+              <ul className="divide-y divide-border">
+                {readyPairs
+                  .filter((pair) => pair.comparison_id)
+                  .map((pair) => (
+                    <PairInterpretationStatus comparisonId={pair.comparison_id as string} key={pair.comparison_id} years={`${pair.source_year} → ${pair.target_year}`} />
+                  ))}
+              </ul>
+            ) : (
+              <StateMessage kind="empty">No ready pairwise comparisons exist for this family yet, so there is nothing to interpret.</StateMessage>
             )}
-          </div>
+          </Section>
 
-          <div>
-            <div className="flex flex-wrap items-end justify-between gap-4"><div><h3 className="text-lg font-semibold text-white">Numeric evolution</h3><p className="mt-1 text-sm text-slate-400">Exact deterministic measurements only; missing points are never interpolated.</p></div>{analysis.lineage.numeric_series.length > 1 && <select className="field" value={selectedSeries?.series_id ?? ''} onChange={(event) => setSeriesId(event.target.value)}>{analysis.lineage.numeric_series.map((series) => <option value={series.series_id} key={series.series_id}>{series.normalized_row_key} · {series.normalized_column}</option>)}</select>}</div>
-            {!selectedSeries ? <p className="mt-4 text-sm text-slate-400">No authoritative numeric series are available.</p> : (
-              <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/45 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium text-white">{selectedSeries.normalized_row_key} · {selectedSeries.normalized_column}</p><p className="mt-1 text-xs text-slate-500">{selectedSeries.points[0]?.kind ?? 'NUMBER'} authority</p></div><span className="rounded-full border border-cyan-800 bg-cyan-950/50 px-3 py-1 text-sm font-semibold text-cyan-200">{readable(selectedSeries.trend)}</span></div>
-                <div className="mt-5"><NumericChart series={selectedSeries} /></div>
-                <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="py-2">Year</th><th className="py-2">Exact value</th><th className="py-2">Kind</th><th className="py-2 text-right">Authority</th></tr></thead><tbody>{selectedSeries.points.map((point) => <tr className="border-t border-slate-800" key={`${point.year}-${point.table_id}`}><td className="py-3 text-slate-300">{point.year}</td><td className="py-3 font-mono text-white">{point.value}{point.kind === 'PERCENT' ? '%' : ''}</td><td className="py-3 text-slate-400">{point.kind}</td><td className="py-3 text-right"><button className="text-xs text-cyan-300" onClick={() => setAuthority(point.authority)}>Evidence</button></td></tr>)}</tbody></table></div>
-              </div>
-            )}
-          </div>
-
-          {analysis.lineage.breaks.length > 0 && <details className="rounded-2xl border border-amber-900/70 bg-amber-950/15 p-5"><summary className="cursor-pointer text-lg font-semibold text-amber-100">{analysis.lineage.breaks.length} items require review</summary><p className="mt-2 text-sm text-slate-400">These deterministic boundaries are not treated as continuous lineage.</p><div className="mt-4 grid gap-2">{analysis.lineage.breaks.map((value, index) => <button className="rounded-xl border border-amber-800 bg-slate-950/40 p-4 text-left text-sm text-amber-100" key={`${value.source_year}-${value.target_year}-${index}`} onClick={() => value.authority && setAuthority(value.authority)}>{value.source_year} → {value.target_year} · {readable(value.reason)}</button>)}</div></details>}
-
-          <div><h3 className="text-lg font-semibold text-white">Optional validated AI interpretation</h3><p className="mt-1 text-sm text-slate-400">Pairwise stored interpretations are supplementary and never block deterministic family evolution.</p><div className="mt-4 grid gap-3 md:grid-cols-2">{analysis.timeline.pairs.filter((pair) => pair.comparison_state === 'READY' && pair.comparison_id).map((pair) => <PairInterpretationStatus comparisonId={pair.comparison_id!} years={`${pair.source_year} → ${pair.target_year}`} key={pair.comparison_id} />)}{!analysis.timeline.pairs.some((pair) => pair.comparison_state === 'READY' && pair.comparison_id) && <p className="text-sm text-slate-400">No READY pairwise comparisons are available.</p>}</div></div>
-        </div>
+          <Disclosure summary="Technical details" technical>
+            <CodeBlock>
+              {JSON.stringify(
+                {
+                  family_key: analysis.family_key,
+                  temporal_plan_version: analysis.timeline.temporal_plan_version,
+                  temporal_plan_fingerprint: analysis.timeline.temporal_plan_fingerprint,
+                  temporal_lineage_version: analysis.lineage.temporal_lineage_version,
+                  temporal_lineage_fingerprint: analysis.lineage.temporal_lineage_fingerprint,
+                  editions: analysis.timeline.editions,
+                  pairs: analysis.timeline.pairs,
+                },
+                null,
+                2,
+              )}
+            </CodeBlock>
+          </Disclosure>
+        </>
       )}
-      <TemporalEvidenceDrawer authority={authority} onClose={() => setAuthority(null)} />
-    </section>
+
+      <TemporalEvidenceDrawer authority={authority} documents={documents} onClose={() => setAuthority(null)} />
+    </div>
   )
 }

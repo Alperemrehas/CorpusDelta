@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { createComparison } from '../api/comparisons'
 import type { DocumentSummary } from '../api/documents'
 import { EditionsTable } from '../components/EditionsTable'
@@ -25,11 +25,13 @@ function optionLabel(document: DocumentSummary): string {
 export function ComparePage() {
   const { documents, loading } = useDocuments()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedFamily = searchParams.get('family') ?? ''
   const families = useMemo(() => Array.from(new Set(documents.map((document) => document.family_key))).sort(), [documents])
-  const [family, setFamily] = useState('')
+  const [family, setFamily] = useState(requestedFamily)
   useEffect(() => {
-    if (!families.includes(family)) setFamily(families[0] ?? '')
-  }, [families, family])
+    if (!families.includes(family)) setFamily(families.includes(requestedFamily) ? requestedFamily : families[0] ?? '')
+  }, [families, family, requestedFamily])
   const editions = useMemo(() => sortEditions(documents.filter((document) => document.family_key === family)), [documents, family])
   const ready = useMemo(() => editions.filter((document) => document.status === 'READY'), [editions])
   const { analysis, state } = useFamilyAnalysis(family)

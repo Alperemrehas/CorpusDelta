@@ -19,7 +19,7 @@ const segmentStyles = [
 ]
 
 /** One line per authoritative segment. The value axis starts at zero so differences are not exaggerated. */
-function SegmentChart({ segments }: { segments: AskTemporalNumericSegment[] }) {
+export function SegmentChart({ segments }: { segments: AskTemporalNumericSegment[] }) {
   const [ref, width] = useMeasuredWidth<HTMLDivElement>()
   const points = segments.flatMap((segment) => segment.points.map((point) => ({ ...point, numeric: Number(point.value) })))
   if (!points.length || points.some((point) => !Number.isFinite(point.numeric))) {

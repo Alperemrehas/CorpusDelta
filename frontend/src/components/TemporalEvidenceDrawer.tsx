@@ -1,22 +1,39 @@
 import { useEffect, useState } from 'react'
-import { getComparison, getComparisonItems, type Comparison, type ComparisonItem } from '../api/comparisons'
+import { Link } from 'react-router-dom'
+import { getComparison, getComparisonItems, type Comparison, type ComparisonEvidence, type ComparisonItem } from '../api/comparisons'
+import type { DocumentSummary } from '../api/documents'
 import type { TemporalAuthorityReference } from '../api/temporal'
+import { Dialog } from './ui/Dialog'
+import { CodeBlock, Disclosure } from './ui/Disclosure'
+import { EvidenceList, EvidenceReference } from './ui/EvidenceReference'
+import { StateMessage } from './ui/StateMessage'
+import { Tag } from './ui/Tag'
+import { changeTone, readable } from './ui/tone'
 
-function snapshotText(snapshot: Record<string, unknown>): string {
-  if (typeof snapshot.text_excerpt === 'string') return snapshot.text_excerpt
-  if (snapshot.raw_value !== undefined) {
-    return `${String(snapshot.row_key ?? '')} · ${String(snapshot.column ?? '')}: ${String(snapshot.raw_value)}`
-  }
-  return JSON.stringify(snapshot, null, 2)
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
 }
 
-export function TemporalEvidenceDrawer({
-  authority,
-  onClose,
-}: {
-  authority: TemporalAuthorityReference | null
-  onClose: () => void
-}) {
+function snapshotText(snapshot: Record<string, unknown>): string {
+  const excerpt = text(snapshot.text_excerpt) ?? text(snapshot.excerpt)
+  if (excerpt) return excerpt
+  if (snapshot.raw_value !== undefined) {
+    const prefix = [snapshot.row_key, snapshot.column].filter(Boolean).map(String).join(', ')
+    return `${prefix}${prefix ? ': ' : ''}${String(snapshot.raw_value)}`
+  }
+  const headers = Array.isArray(snapshot.headers) ? snapshot.headers.filter((value): value is string => typeof value === 'string') : []
+  if (headers.length) return `Columns: ${headers.join(', ')}`
+  return JSON.stringify(snapshot)
+}
+
+function snapshotSection(snapshot: Record<string, unknown>): string | null {
+  return text(snapshot.heading) ?? text(snapshot.caption)
+}
+
+const sideOrder: Record<string, number> = { SOURCE: 0, TARGET: 1 }
+
+/** Side panel that resolves a temporal authority reference to its stored comparison evidence. */
+export function TemporalEvidenceDrawer({ authority, documents, onClose }: { authority: TemporalAuthorityReference | null; documents: DocumentSummary[]; onClose: () => void }) {
   const [comparison, setComparison] = useState<Comparison | null>(null)
   const [item, setItem] = useState<ComparisonItem | null>(null)
   const [loading, setLoading] = useState(false)
@@ -24,61 +41,83 @@ export function TemporalEvidenceDrawer({
 
   useEffect(() => {
     if (!authority) return
+    let active = true
     setLoading(true)
     setError(null)
+    setItem(null)
     Promise.all([getComparison(authority.comparison_id), getComparisonItems(authority.comparison_id)])
       .then(([nextComparison, items]) => {
+        if (!active) return
         const resolved = items.find((candidate) => candidate.id === authority.comparison_item_id)
-        if (!resolved) throw new Error('Referenced comparison item is unavailable')
+        if (!resolved) throw new Error('The referenced comparison item is no longer available.')
         setComparison(nextComparison)
         setItem(resolved)
       })
-      .catch(() => {
+      .catch((reason) => {
+        if (!active) return
         setComparison(null)
         setItem(null)
-        setError('Evidence unavailable')
+        setError(reason instanceof Error ? reason.message : 'Evidence is unavailable.')
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [authority])
 
-  if (!authority) return null
-  const evidence = item?.evidence.filter((value) => authority.evidence_ids.includes(value.id)) ?? []
+  const evidence: ComparisonEvidence[] = item ? [...item.evidence.filter((value) => authority?.evidence_ids.includes(value.id))].sort((left, right) => (sideOrder[left.side] ?? 2) - (sideOrder[right.side] ?? 2)) : []
+  const documentsById = new Map(documents.map((document) => [document.id, document]))
+  const source = comparison ? documentsById.get(comparison.source_document_id) : undefined
+  const target = comparison ? documentsById.get(comparison.target_document_id) : undefined
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Temporal evidence">
-      <button className="flex-1 cursor-default" aria-label="Close evidence" onClick={onClose} />
-      <aside className="h-full w-full max-w-xl overflow-y-auto border-l border-slate-700 bg-slate-950 p-6 shadow-2xl">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Deterministic provenance</p>
-            <h3 className="mt-2 text-xl font-semibold text-white">M4 evidence authority</h3>
+    <Dialog
+      description={source && target ? `${source.year} → ${target.year}, stored comparison evidence` : 'Stored comparison evidence'}
+      labelledBy="temporal-evidence-title"
+      onClose={onClose}
+      open={authority !== null}
+      side
+      title="Evidence"
+    >
+      {loading && <StateMessage kind="loading">Loading evidence…</StateMessage>}
+      {error && <StateMessage kind="error">{error}</StateMessage>}
+      {item && comparison && (
+        <div className="grid gap-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Tag>{readable(item.item_type)}</Tag>
+            <Tag tone={changeTone(item.change_type)}>{readable(item.change_type)}</Tag>
+            <span className="font-mono text-xs text-muted">{item.alignment_method.toLowerCase().replaceAll('_', ' ')}</span>
+            <Link className="ml-auto text-sm font-medium text-accent hover:underline" to={`/compare/${comparison.id}`}>
+              Open comparison
+            </Link>
           </div>
-          <button className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300" onClick={onClose}>Close</button>
+          {evidence.length === 0 ? (
+            <StateMessage kind="empty">The referenced evidence is not attached to this item.</StateMessage>
+          ) : (
+            <EvidenceList>
+              {evidence.map((value, index) => {
+                const document = documentsById.get(value.document_id)
+                return (
+                  <EvidenceReference
+                    excerpt={snapshotText(value.snapshot)}
+                    index={index + 1}
+                    key={value.id}
+                    meta={{ side: value.side, title: document?.title, year: document?.year, pages: value.page_numbers, section: snapshotSection(value.snapshot) }}
+                    scope="temporal-evidence"
+                  >
+                    {value.doc_item_refs.length > 0 && <p className="mt-1 break-all font-mono text-xs text-muted">{value.doc_item_refs.join(', ')}</p>}
+                  </EvidenceReference>
+                )
+              })}
+            </EvidenceList>
+          )}
+          <Disclosure summary="Technical details" technical>
+            <CodeBlock>{JSON.stringify({ comparison_id: comparison.id, comparison_item_id: item.id, evidence_ids: authority?.evidence_ids, result: item.result, locators: evidence.map((value) => ({ id: value.id, locator: value.locator })) }, null, 2)}</CodeBlock>
+          </Disclosure>
         </div>
-        <dl className="mt-6 grid gap-3 text-xs text-slate-400">
-          <div><dt className="text-slate-500">Comparison</dt><dd className="mt-1 break-all text-slate-200">{authority.comparison_id}</dd></div>
-          <div><dt className="text-slate-500">Comparison item</dt><dd className="mt-1 break-all text-slate-200">{authority.comparison_item_id}</dd></div>
-          {comparison && <div><dt className="text-slate-500">Documents</dt><dd className="mt-1 break-all text-slate-200">{comparison.source_document_id} → {comparison.target_document_id}</dd></div>}
-        </dl>
-        {loading && <p className="mt-8 text-sm text-slate-400">Loading evidence…</p>}
-        {error && <p className="mt-8 rounded-lg border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200">{error}</p>}
-        {item && (
-          <div className="mt-8">
-            <p className="text-sm font-medium text-white">{item.item_type} · {item.change_type} · {item.alignment_method}</p>
-            {evidence.length === 0 ? (
-              <p className="mt-3 text-sm text-amber-200">Evidence unavailable</p>
-            ) : evidence.map((value) => (
-              <article className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4" key={value.id}>
-                <p className="text-xs font-semibold text-cyan-300">{value.side} · pages {value.page_numbers.join(', ') || '—'}</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-200">{snapshotText(value.snapshot)}</p>
-                {value.doc_item_refs.length > 0 && <p className="mt-3 break-all text-xs text-slate-500">Source refs: {value.doc_item_refs.join(', ')}</p>}
-                {Object.keys(value.locator).length > 0 && <pre className="mt-3 overflow-auto text-xs text-slate-500">{JSON.stringify(value.locator, null, 2)}</pre>}
-                <p className="mt-3 break-all text-[11px] text-slate-600">{value.id}</p>
-              </article>
-            ))}
-          </div>
-        )}
-      </aside>
-    </div>
+      )}
+    </Dialog>
   )
 }

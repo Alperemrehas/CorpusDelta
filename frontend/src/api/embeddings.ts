@@ -3,8 +3,17 @@ import type { EmbeddingStatus } from './documents'
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 async function parseResponse<T>(response: Response): Promise<T> {
-  const body = (await response.json()) as T & { detail?: string }
-  if (!response.ok) throw new Error(body.detail ?? `Request failed with status ${response.status}`)
+  const text = await response.text()
+  let body: (T & { detail?: string }) | null = null
+  try {
+    body = text ? (JSON.parse(text) as T & { detail?: string }) : null
+  } catch {
+    body = null
+  }
+  if (!response.ok) {
+    throw new Error(body?.detail ?? `The API returned status ${response.status}${response.statusText ? ` (${response.statusText})` : ''}.`)
+  }
+  if (body === null) throw new Error('The API returned an empty or invalid response.')
   return body
 }
 

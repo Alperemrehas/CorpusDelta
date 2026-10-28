@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { getInterpretation, getInterpretationStatus, type InterpretationResultResponse, type InterpretationStatusResponse } from '../api/interpretations'
+import { Button } from './ui/Button'
+import { Tag } from './ui/Tag'
+import { type Tone, currentnessTone } from './ui/tone'
 
-function label(status: InterpretationStatusResponse | null): string {
-  if (!status?.current) return status?.candidate?.status === 'FAILED' ? 'Failed' : 'Not generated'
-  if (status.current.status !== 'READY') return status.current.status === 'FAILED' ? 'Failed' : 'Unavailable'
-  return status.currentness === 'STALE' ? 'Stale' : 'Validated interpretation available'
+function summarize(status: InterpretationStatusResponse | null, unavailable: boolean): { label: string; tone: Tone } {
+  if (unavailable) return { label: 'Unavailable', tone: 'neutral' }
+  if (!status?.current) return status?.candidate?.status === 'FAILED' ? { label: 'Failed', tone: 'removed' } : { label: 'Not generated', tone: 'neutral' }
+  if (status.current.status !== 'READY') return status.current.status === 'FAILED' ? { label: 'Failed', tone: 'removed' } : { label: 'Unavailable', tone: 'neutral' }
+  if (status.currentness === 'STALE') return { label: 'Stale', tone: 'modified' }
+  return { label: 'Validated', tone: currentnessTone(status.currentness ?? 'UNKNOWN') }
 }
 
+/** One stored pairwise interpretation, shown as a quiet row with an optional inspect toggle. */
 export function PairInterpretationStatus({ comparisonId, years }: { comparisonId: string; years: string }) {
   const [status, setStatus] = useState<InterpretationStatusResponse | null>(null)
   const [result, setResult] = useState<InterpretationResultResponse | null>(null)
@@ -25,26 +32,41 @@ export function PairInterpretationStatus({ comparisonId, years }: { comparisonId
       .catch(() => setUnavailable(true))
   }, [comparisonId])
 
+  const { label, tone } = summarize(status, unavailable)
+  const panelId = `interpretation-${comparisonId}`
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/45 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.15em] text-slate-500">Pairwise AI · {years}</p>
-          <p className="mt-1 text-sm text-slate-200">{unavailable ? 'Unavailable' : label(status)}</p>
+    <li className="py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-mono text-sm tabular-nums">{years}</span>
+          <Tag tone={tone}>{label}</Tag>
         </div>
-        {result && <button className="text-xs font-medium text-cyan-300" onClick={() => setExpanded((value) => !value)}>{expanded ? 'Hide' : 'Inspect'}</button>}
+        <div className="flex items-center gap-3">
+          <Link className="text-sm font-medium text-accent hover:underline" to={`/compare/${comparisonId}`}>
+            Open comparison
+          </Link>
+          {result && (
+            <Button aria-controls={panelId} aria-expanded={expanded} onClick={() => setExpanded((value) => !value)} size="sm" variant="quiet">
+              {expanded ? 'Hide' : 'Inspect'}
+            </Button>
+          )}
+        </div>
       </div>
       {expanded && result && (
-        <div className="mt-4 border-t border-slate-800 pt-4">
-          <p className="font-medium text-white">{result.synthesis.headline}</p>
-          <p className="mt-1 text-xs text-slate-400">{result.currentness} · validated stored result · {result.packet_count} packets</p>
-          <div className="mt-3 grid gap-2">
+        <div className="mt-3 border-l-[3px] border-ai pl-4" id={panelId}>
+          <p className="font-medium">{result.synthesis.headline ?? 'Validated findings grouped by theme'}</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {result.packet_count} packets, stored validated result
+          </p>
+          <ol className="mt-2 grid gap-2">
             {result.synthesis.claims.slice(0, 3).map((claim, index) => (
-              <p className="rounded-lg bg-slate-900 p-3 text-xs leading-5 text-slate-300" key={`${claim.statement}-${index}`}>{claim.statement}</p>
+              <li className="measure text-sm leading-6" key={`${claim.statement}-${index}`}>
+                {claim.statement}
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       )}
-    </div>
+    </li>
   )
 }

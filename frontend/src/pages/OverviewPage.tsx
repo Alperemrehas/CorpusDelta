@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { EditionsTable } from '../components/EditionsTable'
 import { SystemStatus } from '../components/SystemStatus'
 import { Disclosure } from '../components/ui/Disclosure'
+import { Reading, Readout } from '../components/ui/Readout'
 import { Section, Surface } from '../components/ui/Section'
 import { StateMessage } from '../components/ui/StateMessage'
 import { useDocuments } from '../context/DocumentsContext'
@@ -11,17 +12,6 @@ import { familyLabel, sortEditions } from '../lib/families'
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : pluralForm}`
-}
-
-/** One reading in the corpus summary: a small label over a value. Readings share one surface and a rule, never separate cards. */
-function Reading({ label, value, note }: { label: string; value: React.ReactNode; note?: React.ReactNode }) {
-  return (
-    <div className="min-w-0 lg:border-l lg:border-border lg:pl-4 lg:first:border-l-0 lg:first:pl-0">
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="mt-1 font-mono text-xl leading-7 tabular-nums text-graphite">{value}</dd>
-      {note && <dd className="text-xs text-muted">{note}</dd>}
-    </div>
-  )
 }
 
 export function OverviewPage() {
@@ -91,7 +81,7 @@ export function OverviewPage() {
               </label>
             )}
           </div>
-          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 border-t border-border pt-5 sm:grid-cols-3 lg:grid-cols-5">
+          <Readout className="mt-5 border-t border-border pt-5">
             <Reading label="Ready editions" note={years.length > 1 ? `${Math.min(...years)} to ${Math.max(...years)}` : years.length === 1 ? String(years[0]) : 'none yet'} value={ready.length} />
             <Reading
               label="Adjacent comparisons"
@@ -101,7 +91,7 @@ export function OverviewPage() {
             <Reading label="Structural changes" note="across all editions" value={state === 'ready' ? modifications : '—'} />
             <Reading label="Lineage boundaries" note="need review" value={state === 'ready' ? boundaries : '—'} />
             <Reading label="Numeric series" note="tracked across editions" value={state === 'ready' ? numericSeries : '—'} />
-          </dl>
+          </Readout>
           {ingestionNote && (
             <p className="mt-4 text-sm text-modified">
               {ingestionNote.charAt(0).toUpperCase() + ingestionNote.slice(1)}.{' '}

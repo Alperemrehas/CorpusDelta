@@ -1,33 +1,47 @@
 import type { EmbeddingStatusResponse } from '../api/embeddings'
+import { Button } from './ui/Button'
+import { StateMessage } from './ui/StateMessage'
+import { Tag } from './ui/Tag'
+import { statusTone } from './ui/tone'
 
-export function EmbeddingStatus({
-  status,
-  busy,
-  onGenerate,
-}: {
-  status: EmbeddingStatusResponse | null
-  busy: boolean
-  onGenerate: () => void
-}) {
-  if (!status) return null
-  const label = status.is_current ? 'Indexed' : status.status === 'READY' ? 'Re-index required' : status.status
+/** Semantic index readiness for one document, with the existing generate and retry actions. */
+export function EmbeddingStatus({ status, busy, onGenerate }: { status: EmbeddingStatusResponse | null; busy: boolean; onGenerate: () => void }) {
+  if (!status) return <StateMessage kind="empty">Index status becomes available once ingestion is ready.</StateMessage>
+  const label = status.is_current ? 'Indexed' : status.status === 'READY' ? 'Re-index required' : status.status === 'PROCESSING' ? 'Indexing' : status.status === 'FAILED' ? 'Index failed' : 'Not indexed'
+  const tone = status.is_current ? 'added' : status.status === 'READY' ? 'modified' : statusTone(status.status)
+  const canAct = !status.is_current && status.status !== 'PROCESSING'
   return (
-    <section className="mt-6 rounded-xl border border-slate-700 p-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h3 className="font-medium text-white">Semantic index</h3>
-          <p className="mt-1 text-sm text-slate-400">
-            {label} · {status.embedded_chunks}/{status.total_chunks} chunks
-          </p>
-          {status.model && <p className="mt-1 font-mono text-xs text-slate-500">{status.model} · {status.model_digest?.slice(0, 12)}</p>}
-        </div>
-        {!status.is_current && status.status !== 'PROCESSING' && (
-          <button className="rounded-lg border border-cyan-500 px-3 py-2 text-sm text-cyan-200" disabled={busy} onClick={onGenerate}>
-            {busy ? 'Enqueuing…' : status.status === 'FAILED' ? 'Retry indexing' : 'Generate embeddings'}
-          </button>
-        )}
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Tag tone={tone}>{label}</Tag>
+        <span className="font-mono text-xs tabular-nums text-muted">
+          {status.embedded_chunks} of {status.total_chunks} chunks
+        </span>
       </div>
-      {status.error_message && <p className="mt-3 text-sm text-rose-200">{status.error_message}</p>}
-    </section>
+      <p className="measure text-sm text-muted">
+        {status.is_current
+          ? 'Semantic search and evidence retrieval use this index.'
+          : status.status === 'READY'
+            ? 'The index was built with a different model configuration. Rebuild it to use it for retrieval.'
+            : status.status === 'PROCESSING'
+              ? 'The index is being built. This page refreshes on its own.'
+              : 'Build the semantic index to make this edition searchable.'}
+      </p>
+      {status.model && (
+        <p className="font-mono text-xs text-muted">
+          {status.model}
+          {status.model_digest ? `, ${status.model_digest.slice(0, 12)}` : ''}
+          {status.dimension ? `, ${status.dimension} dimensions` : ''}
+        </p>
+      )}
+      {status.error_message && <StateMessage kind="error">{status.error_message}</StateMessage>}
+      {canAct && (
+        <div>
+          <Button disabled={busy} onClick={onGenerate} variant={status.status === 'FAILED' ? 'secondary' : 'primary'}>
+            {busy ? 'Starting…' : status.status === 'FAILED' ? 'Retry indexing' : status.status === 'READY' ? 'Rebuild index' : 'Build index'}
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }

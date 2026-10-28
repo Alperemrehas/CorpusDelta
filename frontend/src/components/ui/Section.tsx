@@ -55,7 +55,7 @@ export function Section({
           </Heading>
           {description && <p className="measure mt-0.5 text-sm text-muted">{description}</p>}
         </div>
-        {aside && <div className="flex shrink-0 flex-wrap items-center gap-2">{aside}</div>}
+        {aside && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{aside}</div>}
       </div>
       <div className={flush ? 'border-t border-border' : 'px-5 pb-5 pt-4'}>{children}</div>
     </section>
