@@ -23,7 +23,7 @@ const suggestions = [
 ] as const
 
 export function AskPage() {
-  const { documents } = useDocuments()
+  const { documents, loading: documentsLoading, error: documentsError } = useDocuments()
   const ready = useMemo(() => documents.filter((document) => document.status === 'READY'), [documents])
   const families = useMemo(() => Array.from(new Set(ready.map((document) => document.family_key))).sort(), [ready])
   const [mode, setMode] = useState<AskScopeMode>('FAMILY')
@@ -56,7 +56,7 @@ export function AskPage() {
     }
   }
 
-  const disabled = loading || (mode === 'FAMILY' && !family) || (mode === 'DOCUMENTS' && !selectedDocuments.length)
+  const disabled = loading || documentsLoading || Boolean(documentsError) || (mode === 'FAMILY' && !family) || (mode === 'DOCUMENTS' && !selectedDocuments.length)
   const familyEditions = ready.filter((document) => document.family_key === family)
   const familyYears = familyEditions.map((document) => document.year)
   const scopeContext =
@@ -72,8 +72,11 @@ export function AskPage() {
 
   return (
     <div className="grid min-w-0 gap-6">
+      {documentsError && <StateMessage kind="error">{documentsError} Refresh the page once the API is reachable.</StateMessage>}
+      {!documentsError && documentsLoading && documents.length === 0 && <StateMessage kind="loading">Loading available documents…</StateMessage>}
+      {!documentsError && !documentsLoading && ready.length === 0 && <StateMessage kind="empty">No ready documents are available to question yet. Add and process a document first.</StateMessage>}
       <Surface padded={false}>
-        <form className="grid gap-4 p-5" onSubmit={(event) => void submit(event)}>
+        <form aria-busy={loading} className="grid gap-4 p-5" onSubmit={(event) => void submit(event)}>
           <div className="grid gap-3 sm:grid-cols-[13rem_minmax(0,1fr)]">
             <label className="grid gap-1 text-xs font-medium text-muted">
               Scope

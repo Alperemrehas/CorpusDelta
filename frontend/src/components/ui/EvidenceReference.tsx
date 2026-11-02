@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from './Button'
 import { type EvidenceMeta, referenceAnchor, referenceParts } from './evidence'
 
@@ -10,12 +10,13 @@ const longExcerpt = (text: string) => text.length > 320 || text.split('\n').leng
 
 function Excerpt({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false)
+  const excerptId = useId()
   const long = longExcerpt(text)
   return (
     <div>
-      <p className={`mt-1.5 whitespace-pre-wrap text-sm leading-6 text-graphite ${expanded || !long ? '' : 'line-clamp-4'}`}>{text}</p>
+      <p className={`mt-1.5 whitespace-pre-wrap text-sm leading-6 text-graphite ${expanded || !long ? '' : 'line-clamp-4'}`} id={excerptId}>{text}</p>
       {long && (
-        <Button aria-expanded={expanded} className="mt-1" onClick={() => setExpanded((value) => !value)} size="sm" variant="quiet">
+        <Button aria-controls={excerptId} aria-expanded={expanded} className="mt-1" onClick={() => setExpanded((value) => !value)} size="sm" variant="quiet">
           {expanded ? 'Show less' : 'Show full excerpt'}
         </Button>
       )}
@@ -77,6 +78,7 @@ export function RefMarks({ ids, numbers, scope = 'evidence', className = '' }: {
           className="inline-flex h-5 min-w-5 items-center justify-center rounded-[4px] bg-neutral-tint px-1 font-mono text-xs tabular-nums text-muted transition-colors duration-100 hover:bg-accent-tint hover:text-accent"
           href={`#${referenceAnchor(scope, number)}`}
           key={number}
+          aria-label={`Evidence reference ${number}`}
         >
           {number}
         </a>

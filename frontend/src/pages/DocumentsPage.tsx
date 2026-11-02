@@ -207,7 +207,7 @@ export function DocumentsPage() {
           <Section
             aside={
               <>
-                <span className="font-mono text-xs text-muted">{key}</span>
+                <span className="max-w-full break-all font-mono text-xs text-muted">{key}</span>
                 <Link className="text-sm font-medium text-accent hover:underline" to={`/evolution/${encodeURIComponent(key)}`}>
                   View evolution
                 </Link>

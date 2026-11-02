@@ -23,7 +23,7 @@ function optionLabel(document: DocumentSummary): string {
 }
 
 export function ComparePage() {
-  const { documents, loading } = useDocuments()
+  const { documents, loading, error: documentsError } = useDocuments()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const requestedFamily = searchParams.get('family') ?? ''
@@ -86,8 +86,9 @@ export function ComparePage() {
 
   return (
     <div className="grid min-w-0 gap-6">
+      {documentsError && <StateMessage kind="error">{documentsError} Refresh the page once the API is reachable.</StateMessage>}
       {loading && documents.length === 0 && <StateMessage kind="loading">Loading documents…</StateMessage>}
-      {!loading && documents.length === 0 && (
+      {!loading && !documentsError && documents.length === 0 && (
         <Surface>
           <h2 className="text-lg font-semibold tracking-tight">No documents yet</h2>
           <p className="measure mt-1 text-sm text-muted">Upload at least two editions of a report family to compare them.</p>

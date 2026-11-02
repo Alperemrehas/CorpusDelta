@@ -41,7 +41,7 @@ function Wordmark({ compact = false }: { compact?: boolean }) {
 }
 
 function navClass(isActive: boolean, compact: boolean): string {
-  const base = compact ? 'shrink-0 rounded-control px-3 py-1.5 text-sm transition-colors duration-100' : 'flex items-center gap-3 rounded-control px-3 py-2 text-sm transition-colors duration-100'
+  const base = compact ? 'min-w-0 rounded-control px-1.5 py-1.5 text-center text-xs transition-colors duration-100 sm:px-3 sm:text-sm' : 'flex items-center gap-3 rounded-control px-3 py-2 text-sm transition-colors duration-100'
   return `${base} ${isActive ? 'bg-sidebar-2 font-medium text-white' : 'text-sidebar-text hover:bg-sidebar-2/60 hover:text-white'}`
 }
 
@@ -78,7 +78,7 @@ export function AppShell() {
             <Wordmark compact />
             <CompactSystemStatus dark />
           </div>
-          <nav aria-label="Primary" className="flex gap-1 overflow-x-auto px-3 pb-2 pt-2">
+          <nav aria-label="Primary" className="grid grid-cols-5 gap-1 px-3 pb-2 pt-2">
             {navigation.map(([to, label]) => (
               <NavLink className={({ isActive }) => navClass(isActive, true)} end={to === '/'} key={to} to={to}>
                 {label}

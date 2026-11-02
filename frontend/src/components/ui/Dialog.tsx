@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Button } from './Button'
 
 /**
@@ -23,7 +23,9 @@ export function Dialog({
   labelledBy?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const titleId = labelledBy ?? 'dialog-title'
+  const generatedId = useId()
+  const titleId = labelledBy ?? `${generatedId}-title`
+  const descriptionId = description ? `${generatedId}-description` : undefined
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
@@ -32,6 +34,7 @@ export function Dialog({
   }, [open])
   return (
     <dialog
+      aria-describedby={descriptionId}
       aria-labelledby={titleId}
       className={`m-0 max-h-none max-w-none border-0 bg-transparent p-0 text-graphite backdrop:bg-graphite/40 [&:not([open])]:hidden ${
         side ? 'ml-auto h-full w-full sm:w-[min(100%,40rem)]' : 'fixed inset-0 h-full w-full sm:grid sm:place-items-center sm:p-6'
@@ -56,7 +59,7 @@ export function Dialog({
             <h2 className="text-lg font-semibold tracking-tight" id={titleId}>
               {title}
             </h2>
-            {description && <p className="measure mt-0.5 text-sm text-muted">{description}</p>}
+            {description && <p className="measure mt-0.5 text-sm text-muted" id={descriptionId}>{description}</p>}
           </div>
           <Button aria-label="Close" onClick={onClose} size="sm">
             Close
