@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "corpusdelta"
 version = "0.1.0"
 description = "Local-first document comparison POC"
+license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "alembic>=1.16,<2",

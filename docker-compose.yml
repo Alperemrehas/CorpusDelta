@@ -17,7 +17,9 @@ services:
       start_period: 5s
 
   redis:
-    image: redis:7.4.5-alpine
+    # BSD-3-Clause release line. Before reusing a 7.4 data volume, see
+    # THIRD_PARTY_NOTICES.md (Redis compatibility and existing installations).
+    image: redis:7.2.13-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
