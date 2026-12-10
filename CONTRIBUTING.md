@@ -13,14 +13,15 @@ depends on correctness, project scope, review capacity, and maintainability.
 3. AI interpretation last: models explain supplied authority and remain subject
    to validation. Model failure must leave deterministic results usable.
 
-M4 owns pairwise comparisons. M5 owns temporal lineage and series. Ask consumes
-those authorities; it must not silently replace them. Keep backend services
-independent of frontend and orchestration frameworks. See the architecture in
-[docs/POC_SPEC.md](docs/POC_SPEC.md).
+The comparison engine owns pairwise findings. The temporal engine derives
+lineage and numeric series from those findings. Ask uses their evidence. Keep
+backend services independent of frontend and orchestration frameworks. See the
+[architecture guide](docs/ARCHITECTURE.md).
 
 ## Workflow
 
-- Follow [README.md](README.md) for setup and local commands. Keep configuration
+- Follow the [Quick Start](README.md#quick-start) for setup and the
+  [development guide](docs/DEVELOPMENT.md) for local checks. Keep configuration
   in environment variables; do not commit your local `.env`.
 - Work on a feature branch and open a focused pull request. Target the integration
   branch designated by the maintainer; do not push directly to `main` or `develop`.

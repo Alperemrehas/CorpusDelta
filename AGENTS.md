@@ -1,22 +1,20 @@
 # CorpusDelta Agent Instructions
 
-CorpusDelta is a local-first document intelligence POC for comparing
-very large PDF reports.
+CorpusDelta is a local-first document intelligence project for comparing
+editions of recurring PDF reports.
 
 ## Source of truth
 
-Read and follow:
-
-- `docs/POC_SPEC.md`
-
-before making architectural or implementation decisions.
+Read and follow `docs/ARCHITECTURE.md` before making architectural or
+implementation decisions. `docs/POC_SPEC.md` records the historical POC scope
+and acceptance results.
 
 ## Development rules
 
 - Work incrementally.
 - Do not implement features outside the current milestone.
-- Do not change the architecture defined in `docs/POC_SPEC.md`
-  without explaining why.
+- Explain any changes to the architecture documented in
+  `docs/ARCHITECTURE.md`.
 - Prefer deterministic processing over LLM calls whenever possible.
 - Core backend services must remain independent of frontend and
   agent/orchestration frameworks.
@@ -32,6 +30,6 @@ before making architectural or implementation decisions.
 Development work occurs on feature branches.
 Do not merge into `main`.
 
-## POC priorities
+## Project priorities
 
 Correctness and evidence traceability are more important than UI polish.

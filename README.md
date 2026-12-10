@@ -1,313 +1,179 @@
 # CorpusDelta
 
-CorpusDelta is a local-first proof of concept for comparing very large PDF reports with
-source-traceable results. It provides deterministic pairwise comparison, multi-edition family
-evolution, exact numeric trends, evidence drill-down, semantic retrieval, and optional validated
-pairwise AI interpretation.
-
-Ollama runs natively on the host and is reached through `OLLAMA_BASE_URL`.
-
-## Prerequisites
-
-- Docker Desktop or Docker Engine with Docker Compose
-- `curl` for the optional command-line smoke checks
-- Optional host tooling: Python 3.12 with `uv`, and Node.js 22 with npm
-- Ollama 0.11.10 or newer with `embeddinggemma` installed
-
-## Start CorpusDelta
-
-Run Compose commands from the repository root so Docker consistently uses the `corpusdelta`
-project, its existing containers, and its persistent volumes:
-
-```bash
-cd /path/to/CorpusDelta
-```
-
-### Normal startup (including after a laptop restart)
-
-Docker containers may stop when Docker Desktop or the laptop restarts. This starts every existing
-CorpusDelta service and reuses its database, uploaded documents, model cache, and other named
-volumes:
-
-```bash
-docker compose up -d
-docker compose ps
-curl --fail http://localhost:8000/api/ready
-curl --fail http://localhost:5173/api/ready
-```
-
-Open <http://localhost:5173>. `docker compose up -d` is safe to run repeatedly: it starts stopped
-containers and recreates only services whose image or configuration changed. It does not delete
-named-volume data.
-
-If a service does not become healthy:
-
-```bash
-docker compose ps -a
-docker compose logs --no-color --tail=100 <service>
-docker compose restart <service>
-```
-
-Service names are `postgres`, `redis`, `backend`, `worker`, `analysis-worker`, and `frontend`.
-
-If containers are running but `/api/ready` returns 503 after Docker restarts, inspect the backend
-log. A message such as `failed to resolve host 'postgres'` means an old container did not rejoin the
-Compose network. Recreate only the disconnected service; its named volume is preserved:
-
-```bash
-docker compose logs --no-color --tail=100 backend
-docker compose up -d --force-recreate postgres
-docker compose up -d
-curl --fail http://localhost:8000/api/ready
-```
-
-### First-time setup only
-
-Create `.env` only when it does not exist. Never overwrite an existing `.env`, because it contains
-local configuration and may contain `HF_TOKEN`:
-
-```bash
-test -f .env || cp .env.example .env
-```
-
-Review `.env`, accept any required Hugging Face model terms, and set `HF_TOKEN` there when the
-configured tokenizer model is gated. Then run these commands in order:
-
-```bash
-docker compose build
-docker compose up -d postgres redis
-docker compose run --rm backend uv run alembic upgrade head
-docker compose run --rm worker \
-  python -m corpusdelta.worker.prepare_tokenizer_cache
-docker compose up -d
-docker compose ps
-curl --fail http://localhost:8000/api/ready
-curl --fail http://localhost:5173/api/ready
-```
-
-Chunk boundaries use `google/embeddinggemma-300m` with a configurable 1536-token limit. The
-checked-in `.env.example` contains only an empty token placeholder. Keep the real token in `.env`;
-do not place it in source files, Compose configuration, build arguments, or image layers. The
-worker reuses the `huggingface_cache` volume after the cache is prepared.
-
-Prepare the host-native embedding model separately:
-
-```bash
-ollama pull embeddinggemma
-curl --fail http://localhost:11434/api/tags
-```
-
-The API documentation is available at <http://localhost:8000/docs>. The backend intentionally
-depends only on PostgreSQL. The Celery worker depends on PostgreSQL and Redis, so Redis failure does
-not make the HTTP API unavailable.
-
-### Rebuild after dependency or Dockerfile changes
-
-```bash
-docker compose build
-docker compose run --rm backend uv run alembic upgrade head
-docker compose up -d
-docker compose ps
-```
-
-Source-only backend and frontend edits normally reload through bind mounts and do not require a
-rebuild.
-
-### If another Compose project was created accidentally
-
-Inspect projects before changing anything:
-
-```bash
-docker compose ls --all
-docker compose ps -a
-```
-
-The expected project is `corpusdelta`, using this repository's `docker-compose.yml`. Return to this
-repository root and run `docker compose up -d`. Do not delete containers or volumes while deciding
-which project owns the data. A differently named Compose project has different volume names and
-can look like an empty installation even while the original `corpusdelta` data remains intact.
-
-## Document ingestion
-
-The frontend provides upload, status, document-list, detail, and failed-processing retry controls.
-The equivalent API request is:
-
-```bash
-curl -F "file=@report.pdf;type=application/pdf" \
-  -F "title=Report A 2026" \
-  -F "family_key=report_a" \
-  -F "year=2026" \
-  http://localhost:8000/api/documents
-```
-
-Uploads are streamed to the `document_data` volume and processed asynchronously. Canonical files
-are stored as `/data/documents/{document_uuid}/source.pdf` and `docling.json`; PostgreSQL stores
-queryable metadata, sections, tables, and chunks. The four states are `UPLOADED`, `PROCESSING`,
-`READY`, and `FAILED`. A transient retry remains `PROCESSING`; only final outcomes populate the
-processing completion timestamp.
-
-Useful endpoints:
-
-- `GET /api/documents` — paginated summaries
-- `GET /api/documents/{id}` — metadata and extraction counts
-- `GET /api/documents/{id}/status` — lightweight polling
-- `POST /api/documents/{id}/process` — retry `FAILED` or re-enqueue `UPLOADED`
-
-If Redis is unavailable during upload, the API retains the PDF and `UPLOADED` database record,
-returns its ID with HTTP 503, and permits re-enqueue after Redis recovers. Original PDFs remain
-available when processing fails. Inspect worker diagnostics without exposing them through the API:
-
-```bash
-docker compose logs -f worker
-docker compose exec backend find /data/documents -maxdepth 2 -type f
-```
-
-## Embedding and semantic search
-
-When ingestion reaches `READY`, the worker attempts to enqueue a separate embedding job. Embedding
-state is independent: `PENDING`, `PROCESSING`, `READY`, or `FAILED`. Failed publication or indexing
-does not change ingestion readiness, and the frontend provides manual generation and retry actions.
-
-Embedding input uses the stored document title and contextualized chunk text without changing the
-canonical chunk:
-
-```text
-title: {document.title} | text: {contextualized_text}
-```
-
-Each chunk retains source and embedding-configuration fingerprints, the requested Ollama model,
-the resolved local model digest, dimension, and timestamp. A changed model digest or template makes
-the index stale and requires re-indexing. Requests use `truncate=false`; oversized input fails.
-
-Useful endpoints:
-
-- `POST /api/documents/{id}/embeddings` — generate, retry, or re-index
-- `GET /api/documents/{id}/embeddings/status` — progress and current/stale state
-- `POST /api/search` — ranked cosine-similarity evidence retrieval
-
-```bash
-curl --request POST http://localhost:8000/api/documents/<id>/embeddings
-curl http://localhost:8000/api/documents/<id>/embeddings/status
-curl --request POST http://localhost:8000/api/search \
-  --header 'Content-Type: application/json' \
-  --data '{"query":"interoperability findings","top_k":10}'
-```
-
-Search returns evidence chunks with document, section, page, and Docling-reference metadata. It does
-not generate an answer or call a generative model.
-
-## Temporal comparison
-
-The temporal comparison workspace accepts two ingestion-READY reports with the same family and
-different years. CorpusDelta canonicalizes the direction from older to newer, runs the work in
-Celery, and persists section, table, numeric, and evidence items. Structural matching and Decimal
-numeric calculations are deterministic. Current vectors are used only as a bounded fallback for
-unresolved sections; no generative model is called.
-
-```bash
-curl --request POST http://localhost:8000/api/comparisons \
-  --header 'Content-Type: application/json' \
-  --data '{"document_a_id":"<older-id>","document_b_id":"<newer-id>"}'
-
-curl http://localhost:8000/api/comparisons/<comparison-id>/status
-curl 'http://localhost:8000/api/comparisons/<comparison-id>/items?limit=500'
-```
-
-Repeated requests reuse an identical active or READY snapshot. If document content or semantic-index
-currentness changes, a new comparison identity is created. Failed comparisons can be retried with
-`POST /api/comparisons/{id}/process`.
-
-## Family evolution POC demo
-
-Start the services and open <http://localhost:5173>. The Family evolution screen derives available
-families from READY documents and lists them in a stable sorted order; no family is preferred by name.
-
-1. Select `m5_poc_demo`.
-2. Inspect the 2024 → 2025 → 2026 timeline and adjacent comparison states.
-3. Review structural lineage events and the exact numeric trend chart/table.
-4. Select an event or numeric `Evidence` action to open its M4 provenance drawer.
-5. Optionally inspect stored validated pairwise AI results; unavailable AI never blocks the
-   deterministic view.
-
-The same deterministic payload is available directly:
-
-```bash
-curl --fail http://localhost:8000/api/temporal/families/m5_poc_demo
-```
-
-The demo dataset is generic local POC data and is not seeded automatically. If the local Docker
-volume is recreated, rerun the M5 three-edition acceptance setup used for the development demo or
-load any three READY same-family editions with adjacent READY comparisons.
-
-## Health checks
-
-- `GET /api/health` is process liveness and never queries a dependency.
-- `GET /api/ready` checks PostgreSQL and returns HTTP 503 if it is unavailable.
-- Redis and worker connectivity are checked independently.
-
-```bash
-curl --fail http://localhost:8000/api/health
-curl --fail http://localhost:8000/api/ready
-curl --fail http://localhost:5173/api/health
-curl --fail http://localhost:5173/api/ready
-docker compose exec redis redis-cli ping
-docker compose exec worker celery -A corpusdelta.worker.celery_app:celery_app inspect ping
-```
-
-## Development checks
-
-Backend source and frontend source are bind-mounted, so FastAPI and Vite reload changes without
-an image rebuild. Rebuild when dependencies or a Dockerfile change.
-
-```bash
-docker compose run --rm backend uv run ruff check .
-docker compose run --rm backend uv run ruff format --check .
-docker compose run --rm backend uv run mypy src
-docker compose run --rm backend uv run pytest tests/unit
-docker compose run --rm -e RUN_INTEGRATION_TESTS=1 backend uv run pytest tests/integration
-docker compose run --rm -e RUN_DOCLING_TESTS=1 worker uv run pytest tests/docling
-docker compose run --rm -e RUN_OLLAMA_TESTS=1 backend uv run pytest -m ollama tests/ollama
-
-docker compose run --rm frontend npm run lint
-docker compose run --rm frontend npm run typecheck
-docker compose run --rm frontend npm run build
-```
-
-The integration tests expect the migrated Compose PostgreSQL database. Confirm pgvector directly:
-
-```bash
-docker compose exec postgres psql -U corpusdelta -d corpusdelta \
-  -c "SELECT extname FROM pg_extension WHERE extname = 'vector';"
-```
-
-## Database migrations
-
-Migrations never run automatically during API or worker startup:
-
-```bash
-docker compose run --rm backend uv run alembic current
-docker compose run --rm backend uv run alembic upgrade head
-docker compose run --rm backend uv run alembic downgrade -1
-```
-
-The initial downgrade removes pgvector with `RESTRICT`; PostgreSQL will refuse it if future schema
-objects still depend on the extension.
-
-## Logs, shutdown, and troubleshooting
-
-```bash
-docker compose logs -f backend worker frontend
-docker compose down
-```
-
-`docker compose down` preserves database and Redis volumes. To intentionally erase all local POC
-data, use `docker compose down --volumes` only after confirming that the data is disposable.
-
-- If a host port is occupied, change the matching value in `.env`.
-- If source reload events are unreliable, restart the affected service; polling can be introduced
-  later if the host filesystem requires it.
-- Container-to-host Ollama uses `OLLAMA_BASE_URL=http://host.docker.internal:11434`. If requests
-  fail, confirm Ollama is listening on an interface accessible to Docker and that
-  `embeddinggemma` appears in `/api/tags`.
-- Inspect service state with `docker compose ps` and startup failures with
-  `docker compose logs --no-color <service>`.
+CorpusDelta tracks how recurring documents change over time and turns those changes into evidence-backed analytical answers.
+
+## Why CorpusDelta
+
+Recurring reports evolve across editions. A section moves, a table changes, or a
+metric reverses direction. CorpusDelta’s temporal evidence layer connects
+editions within a document family. It records deterministic changes, tracks
+sections and tables across editions, and traces numeric trends back to the
+source evidence for each period.
+
+## What it does
+
+- Organize recurring PDF reports into families and editions, and extract their
+  sections, tables, and searchable text.
+- Compare two editions of the same family for structural, content, table, and
+  numeric changes.
+- Explore how sections and tables evolve across editions, follow numeric series,
+  and find recurring patterns or rank changes where the evidence supports them.
+- Ask questions over a selected document scope and get a brief with findings,
+  evidence references, and coverage. A local language model can optionally
+  provide validated wording.
+
+## How it works
+
+**Deterministic evidence first. Temporal intelligence second. AI interpretation last.**
+
+PDFs → extraction → families and editions → comparison and evolution evidence →
+Ask planning → evidence-backed answer → optional validated interpretation.
+
+Application code manages extraction, structure, matching, calculations, evidence,
+persistence, chronology, coverage, routing, job orchestration, and lineage.
+Ollama provides embeddings for semantic retrieval and bounded matching fallback.
+A separate language model can explain supplied findings within the limits of
+their evidence.
+
+The CorpusDelta Workbench is the primary user interface and the reference
+application for the backend API and deterministic analytical engine. The core
+analysis is independent of the Workbench. The long-term direction is an
+embeddable engine for temporal document intelligence that other applications and
+workflows can use. See the [roadmap](ROADMAP.md#reusable-interfaces).
+
+The Workbench uses React, TypeScript, Vite, and Tailwind CSS. The API uses Python
+3.12, FastAPI, SQLAlchemy 2.x, Psycopg 3, and Alembic. PostgreSQL 16 with pgvector
+stores application data and embeddings. Celery workers use Redis 7.2.13 for jobs,
+Docling and HybridChunker process PDFs, and Ollama runs the local models.
+See the [architecture guide](docs/ARCHITECTURE.md).
+
+## Public alpha
+
+The first public alpha is planned as **v0.4.0-alpha.1**. It is an early,
+source-only release for local and self-hosted evaluation. APIs, the database
+schema, and migrations may evolve. Authentication and role-based access control
+are absent, so keep the development stack on a trusted machine or network.
+Prebuilt CorpusDelta container images are outside the initial release scope.
+
+## Quick Start
+
+You need Git, Docker Desktop or Docker Engine with Docker Compose, and a running
+host installation of Ollama. The default embedding model requires Ollama 0.11.10
+or newer. Compose builds the frontend and backend from source, including Python
+3.12 and Node.js 22 with npm, so neither language runtime needs a separate host
+installation. Practical RAM and VRAM needs depend on the models you run.
+See the [Ollama model page](https://ollama.com/library/embeddinggemma).
+
+1. Clone the repository and use the source revision that contains this guide. If
+   you are reading it on a branch or tag other than the default branch, check
+   out that revision before copying the example configuration.
+
+   ```bash
+   git clone https://github.com/Alperemrehas/CorpusDelta.git
+   cd CorpusDelta
+   ```
+
+   After selecting the revision, create the local configuration.
+
+   ```bash
+   test -f .env || cp .env.example .env
+   ```
+
+2. Request access to the default tokenizer on Hugging Face and set `HF_TOKEN` in
+   your local `.env` for the initial download. This is separate from Ollama.
+   Set `AUTO_INTERPRET_COMPARISONS=false` to skip automatic pairwise interpretation
+   if you are starting with embeddings only. See the
+   [tokenizer model card](https://huggingface.co/google/embeddinggemma-300m).
+
+3. With Ollama running on the host, pull the embedding model. Pull
+   `gpt-oss:20b` separately if you want local language-model interpretation.
+
+   ```bash
+   ollama pull embeddinggemma
+   # Optional
+   ollama pull gpt-oss:20b
+   ```
+
+4. From the repository root, build the services, wait for PostgreSQL and Redis,
+   apply migrations, prepare the tokenizer cache, and start the workbench.
+
+   ```bash
+   docker compose build
+   docker compose up --wait postgres redis
+   docker compose run --rm backend uv run alembic upgrade head
+   docker compose run --rm worker python -m corpusdelta.worker.prepare_tokenizer_cache
+   docker compose up --wait
+   ```
+
+5. Open <http://localhost:5173>. Interactive FastAPI documentation is at
+   <http://localhost:8000/docs>. For host-to-container connectivity, settings,
+   and troubleshooting, see the [development guide](docs/DEVELOPMENT.md).
+
+## First workflow
+
+1. In **Documents**, upload two or more PDFs from one recurring series. For
+   example, use the family key `annual_reports` with the titles **Annual Report
+   2024**, **Annual Report 2025**, and **Annual Report 2026** and their respective
+   edition years.
+2. Wait for ingestion and semantic indexing to finish. Their statuses are
+   tracked independently.
+3. In **Compare**, run the 2024–2025 and 2025–2026 comparisons. With two editions,
+   run the single available pair. Open a result and inspect its changes.
+4. In **Evolution**, select the family and review its timeline, changes, and any
+   gaps in evidence between editions.
+5. In **Ask**, select the same family and try “What changed between the last two
+   editions?” Open a source reference in the answer to inspect the evidence.
+
+## Ask
+
+Ask supports document lookup, structured table lookup where extraction permits
+it, pairwise change, multi-edition evolution, numeric series, temporal patterns,
+and change ranking. It uses the question and selected scope to resolve the
+intent and editions, then routes an executable plan to one deterministic source
+of analytical results. If the request is ambiguous, unsupported, or missing
+required evidence, Ask explains the issue or requests clarification.
+
+The evidence-backed answer brief is the primary result. Optional model wording
+must pass validation against the brief and its allowed evidence. The brief
+remains available when model wording is unavailable or rejected.
+
+## Evidence and provenance
+
+Findings carry source references as part of the answer. References identify the
+document and edition year and point to pages, sections, or tables when those
+locations are available. Changes and numeric series trace back to the
+deterministic comparison items that produced them, so the values can be
+reproduced from the same evidence. The workbench shows coverage and evidence
+gaps where they affect an answer. Model interpretation is secondary to that
+record.
+
+## Current limitations
+
+- Ingestion supports PDFs. Family keys and edition years are supplied at upload.
+- Analytical quality depends on PDF extraction and the consistency of sections,
+  tables, and numeric labels across editions. Some table formats yield only
+  partial evidence for lookup or analysis.
+- Comparisons are within one family. Ask needs a ready comparison for the exact
+  edition pair, including non-adjacent editions. Evolution depends on ready
+  adjacent comparisons and shows gaps where lineage cannot be established.
+
+## Security and privacy
+
+Uploaded documents may contain sensitive data. Deployers are responsible for
+protecting their environment, storage, and network access. Keep the development
+stack off untrusted public networks. See the [security policy](SECURITY.md).
+
+## License
+
+CorpusDelta source is licensed under [Apache-2.0](LICENSE). Third-party
+dependencies, model weights, and assets retain their own terms. Models are
+downloaded separately. The source-only alpha does not clear redistribution of
+third-party binaries, images, or weights. See
+[Third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Contributing and project direction
+
+See the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md),
+and [governance](GOVERNANCE.md). The [roadmap](ROADMAP.md) covers planned areas
+of work, and the [changelog](CHANGELOG.md) records tagged releases and unreleased
+changes.

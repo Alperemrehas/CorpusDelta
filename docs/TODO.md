@@ -1,4 +1,8 @@
-# CorpusDelta TODO
+# Historical developer backlog
+
+These notes record follow-up ideas and acceptance limits from earlier POC
+work. Status labels reflect the original milestones. See the
+[public roadmap](../ROADMAP.md) for current project direction.
 
 ## M4B Post-POC Hardening
 
