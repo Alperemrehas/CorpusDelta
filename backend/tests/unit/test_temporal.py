@@ -1,11 +1,13 @@
 import uuid
 from decimal import Decimal
 
-from corpusdelta.models.document import DocumentSection
+from corpusdelta.models.document import DocumentSection, DocumentTable
 from corpusdelta.services.temporal import (
     align_sections,
+    canonical_headers,
     discover_row_key,
     numeric_delta,
+    numeric_headers,
     semantic_heading,
     structural_heading,
 )
@@ -27,6 +29,29 @@ def test_heading_normalization_preserves_structural_numbering() -> None:
     assert structural_heading(" 3.1  Sample—Section ") == "3.1 sample-section"
     assert semantic_heading("3.1 Sample Section") == "sample section"
     assert semantic_heading("Annual Report 2025 Results") == "annual report <year> results"
+
+
+def test_numeric_headers_keep_periods_separate_from_structural_alignment() -> None:
+    table = DocumentTable(
+        headers=[
+            "2022",
+            "FY2023",
+            "FY 2024",
+            "Year ended December 31, 2024",
+            "3. Revenue",
+            None,
+        ]
+    )
+    assert numeric_headers(table) == [
+        "2022",
+        "2023",
+        "2024",
+        "year ended december 31, 2024",
+        "revenue",
+        "column_5",
+    ]
+    assert numeric_headers(DocumentTable(headers=[" FY2022 ", "2023"])) == ["2022", "2023"]
+    assert canonical_headers(DocumentTable(headers=["2022", "2023"])) == ["<year>", "<year>"]
 
 
 def test_alignment_is_one_to_one_and_detects_added_removed() -> None:

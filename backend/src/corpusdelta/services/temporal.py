@@ -16,6 +16,7 @@ LEADING_SECTION_RE = re.compile(
     re.IGNORECASE,
 )
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+PERIOD_YEAR_RE = re.compile(r"(?<!\w)(?:fy\s*)?([0-9]{4})(?!\w)")
 NUMBER_RE = re.compile(r"^\s*([€£$])?\s*(\()?([+-]?[\d,]+(?:\.\d+)?)\)?\s*(%)?\s*$")
 
 
@@ -333,6 +334,19 @@ def canonical_headers(table: DocumentTable) -> list[str]:
     ]
 
 
+def numeric_headers(table: DocumentTable) -> list[str]:
+    headers = []
+    for index, value in enumerate(table.headers):
+        label = structural_heading(str(value)) if value is not None else ""
+        year = PERIOD_YEAR_RE.fullmatch(label)
+        if year:
+            label = year[1]
+        elif not PERIOD_YEAR_RE.search(label):
+            label = semantic_heading(label)
+        headers.append(label or f"column_{index}")
+    return headers
+
+
 def table_similarity(source: DocumentTable, target: DocumentTable) -> tuple[float, str]:
     left_caption = semantic_heading(source.caption or "")
     right_caption = semantic_heading(target.caption or "")
@@ -355,14 +369,10 @@ def discover_row_key(
     candidates: list[tuple[float, int, int]] = []
     for source_index, target_index in column_pairs:
         source_values = [
-            normalized_text(str(row[source_index]))
-            for row in source_rows
-            if source_index < len(row)
+            numeric_row_label(row[source_index]) for row in source_rows if source_index < len(row)
         ]
         target_values = [
-            normalized_text(str(row[target_index]))
-            for row in target_rows
-            if target_index < len(row)
+            numeric_row_label(row[target_index]) for row in target_rows if target_index < len(row)
         ]
         if not source_values or not target_values:
             continue
@@ -389,6 +399,10 @@ def discover_row_key(
     if len(candidates) > 1 and candidates[0][0] - candidates[1][0] < 0.03:
         return None
     return candidates[0][1], candidates[0][2]
+
+
+def numeric_row_label(value: Any) -> str:
+    return "" if value is None else normalized_text(str(value))
 
 
 def cosine(left: list[float], right: list[float]) -> float:

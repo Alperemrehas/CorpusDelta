@@ -25,15 +25,20 @@ from corpusdelta.models.document import (
     DocumentTable,
 )
 from corpusdelta.repositories.comparisons import ComparisonRepository
-from corpusdelta.services.comparison_identity import semantic_index_current
+from corpusdelta.services.comparison_identity import (
+    comparison_config_fingerprint,
+    fingerprint,
+    semantic_index_current,
+)
 from corpusdelta.services.temporal import (
     SectionMatch,
     align_sections,
-    canonical_headers,
     cosine,
     discover_row_key,
     normalized_text,
     numeric_delta,
+    numeric_headers,
+    numeric_row_label,
     table_similarity,
 )
 
@@ -115,6 +120,12 @@ class TemporalComparisonService:
             comparison = ComparisonRepository(session).get(comparison_id, for_update=True)
             if comparison is None or comparison.status == ComparisonStatus.READY.value:
                 return
+            if comparison.comparison_config_fingerprint != comparison_config_fingerprint(
+                self.settings
+            ):
+                raise DeterministicComparisonError(
+                    "Comparison configuration has changed. Create a new comparison."
+                )
             comparison.status = ComparisonStatus.PROCESSING.value
             comparison.processing_attempt_id = comparison.processing_attempt_id or uuid.uuid4()
             comparison.started_at = comparison.started_at or datetime.now(UTC)
@@ -477,34 +488,54 @@ class TemporalComparisonService:
         ordinal: int,
         parent_item_id: uuid.UUID | None,
     ) -> tuple[ComparisonItem, list[ComparisonItem]]:
-        source_headers = canonical_headers(source)
-        target_headers = canonical_headers(target)
+        source_headers = numeric_headers(source)
+        target_headers = numeric_headers(target)
+        source_counts = Counter(source_headers)
+        target_counts = Counter(target_headers)
         target_by_header = {header: index for index, header in enumerate(target_headers)}
         column_pairs = [
             (index, target_by_header[header])
             for index, header in enumerate(source_headers)
-            if header in target_by_header
+            if source_counts[header] == target_counts[header] == 1
         ]
+        ambiguous_headers = {
+            header
+            for counts in (source_counts, target_counts)
+            for header, count in counts.items()
+            if count > 1
+        }
         added_columns = [header for header in target_headers if header not in source_headers]
         removed_columns = [header for header in source_headers if header not in target_headers]
         row_key = discover_row_key(source.structured_data, target.structured_data, column_pairs)
         table_item_id = uuid.uuid4()
         numeric_items: list[ComparisonItem] = []
+        unidentified_source_rows: list[int] = []
+        unidentified_target_rows: list[int] = []
         numeric_changes = 0
         if row_key:
             source_key_index, target_key_index = row_key
-            target_rows = {
-                normalized_text(str(row[target_key_index])): row
-                for row in target.structured_data
-                if target_key_index < len(row)
-            }
-            for source_row in source.structured_data:
-                if source_key_index >= len(source_row):
+            target_rows = {}
+            for target_row_index, row in enumerate(target.structured_data):
+                key = (
+                    numeric_row_label(row[target_key_index]) if target_key_index < len(row) else ""
+                )
+                if key:
+                    target_rows[key] = (target_row_index, row)
+                else:
+                    unidentified_target_rows.append(target_row_index)
+            for source_row_index, source_row in enumerate(source.structured_data):
+                key = (
+                    numeric_row_label(source_row[source_key_index])
+                    if source_key_index < len(source_row)
+                    else ""
+                )
+                if not key:
+                    unidentified_source_rows.append(source_row_index)
                     continue
-                key = normalized_text(str(source_row[source_key_index]))
-                target_row = target_rows.get(key)
-                if target_row is None:
+                target_entry = target_rows.get(key)
+                if target_entry is None:
                     continue
+                target_row_index, target_row = target_entry
                 for source_column, target_column in column_pairs:
                     if source_column == source_key_index:
                         continue
@@ -514,10 +545,16 @@ class TemporalComparisonService:
                     if not delta["comparable"] or delta.get("absolute_delta") == "0":
                         continue
                     numeric_changes += 1
+                    cell_identity = fingerprint(
+                        {
+                            "source": [str(source.id), source_row_index, source_column],
+                            "target": [str(target.id), target_row_index, target_column],
+                        }
+                    )
                     numeric = ComparisonItem(
                         comparison_id=comparison_id,
                         parent_item_id=table_item_id,
-                        item_key=f"numeric:{source.id}:{target.id}:{key}:{source_headers[source_column]}",
+                        item_key=f"numeric:{cell_identity}",
                         item_type=ComparisonItemType.NUMERIC.value,
                         source_section_id=source.section_id,
                         target_section_id=target.section_id,
@@ -544,7 +581,12 @@ class TemporalComparisonService:
                                 table_id=source.id,
                                 page_numbers=[source.page_start] if source.page_start else [],
                                 doc_item_refs=[source.docling_ref] if source.docling_ref else [],
-                                locator={"row_key": key, "column": source_headers[source_column]},
+                                locator={
+                                    "row_key": key,
+                                    "column": source_headers[source_column],
+                                    "row_index": source_row_index,
+                                    "column_index": source_column,
+                                },
                                 snapshot={
                                     "raw_value": source_row[source_column],
                                     "row_key": key,
@@ -559,7 +601,12 @@ class TemporalComparisonService:
                                 table_id=target.id,
                                 page_numbers=[target.page_start] if target.page_start else [],
                                 doc_item_refs=[target.docling_ref] if target.docling_ref else [],
-                                locator={"row_key": key, "column": target_headers[target_column]},
+                                locator={
+                                    "row_key": key,
+                                    "column": target_headers[target_column],
+                                    "row_index": target_row_index,
+                                    "column_index": target_column,
+                                },
                                 snapshot={
                                     "raw_value": target_row[target_column],
                                     "row_key": key,
@@ -598,6 +645,19 @@ class TemporalComparisonService:
                 "added_columns": added_columns,
                 "removed_columns": removed_columns,
                 "row_key_columns": list(row_key) if row_key else None,
+                "ambiguous_numeric_columns": {
+                    "source": [
+                        i for i, header in enumerate(source_headers) if header in ambiguous_headers
+                    ],
+                    "target": [
+                        i for i, header in enumerate(target_headers) if header in ambiguous_headers
+                    ],
+                },
+                "unidentified_numeric_rows": {
+                    "source": unidentified_source_rows,
+                    "target": unidentified_target_rows,
+                },
+                "numeric_row_key_unavailable": row_key is None,
                 "source_row_count": len(source.structured_data),
                 "target_row_count": len(target.structured_data),
                 "row_count_changed": row_count_changed,

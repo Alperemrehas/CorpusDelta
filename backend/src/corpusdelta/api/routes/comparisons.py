@@ -213,6 +213,10 @@ def retry_comparison(
     comparison = require_comparison(session, comparison_id)
     if comparison.status == ComparisonStatus.READY.value:
         return ComparisonResponse.model_validate(comparison)
+    if comparison.comparison_config_fingerprint != comparison_config_fingerprint(get_settings()):
+        raise HTTPException(
+            status_code=409, detail="Comparison configuration has changed. Create a new comparison."
+        )
     if comparison.status not in {ComparisonStatus.FAILED.value, ComparisonStatus.PENDING.value}:
         raise HTTPException(status_code=409, detail="Comparison is already processing")
     comparison.status = ComparisonStatus.PENDING.value

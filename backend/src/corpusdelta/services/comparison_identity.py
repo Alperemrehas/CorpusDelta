@@ -25,6 +25,7 @@ def comparison_config_fingerprint(settings: Settings) -> str:
     return fingerprint(
         {
             "version": settings.comparison_algorithm_version,
+            "numeric_item_identity_version": 2,
             "section_fuzzy": settings.section_fuzzy_similarity_threshold,
             "section_semantic": settings.section_semantic_similarity_threshold,
             "ambiguity_margin": settings.section_alignment_ambiguity_margin,
