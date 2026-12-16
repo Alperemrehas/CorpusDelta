@@ -1,7 +1,8 @@
 # Third-party notices and source-only release boundary
 
-Review date: 2026-11-02. Scope: the current `backend/pyproject.toml`,
-`backend/uv.lock`, `frontend/package.json`, `frontend/package-lock.json`,
+The initial review was completed on 2026-11-02 and the closeout on 2026-12-15.
+The review covers `backend/pyproject.toml`, `backend/uv.lock`,
+`frontend/package.json`, `frontend/package-lock.json`,
 Dockerfiles, Compose configuration, and tracked static assets. Exact-version PyPI
 metadata and npm lockfile license fields were reviewed, with upstream license
 texts/model cards used for the items below. This is a source-release review, not
@@ -11,18 +12,19 @@ a complete software bill of materials or approval to redistribute arbitrary imag
 
 [Apache License 2.0](LICENSE) applies to CorpusDelta source code. Dependencies,
 fonts, model weights, datasets, and the adapted Code of Conduct retain their own
-terms. Nothing in the project license grants rights to user-supplied documents.
-Users must have the rights and authorization to process them.
+terms. The project license grants no rights to user-supplied documents or
+third-party data, including external datasets and benchmark material. Users
+must have the rights and authorization to process the documents and data they use.
 
-The planned v0.4.0-alpha.1 release is **source-only**. CorpusDelta will not publish
-prebuilt Docker images or model weights in this release. Referencing a dependency
-in a manifest is different from distributing its binaries, but users must still
-comply with the terms of software and models they download and use.
+The v0.4.0-alpha.1 release is **source-only**. It excludes prebuilt browser
+artifacts, native binaries, Docker or other container images, and bundled
+model or tokenizer assets. Users obtain dependencies, models, and runtime
+assets separately under their applicable terms.
 
-Before distributing built frontends, wheels, containers, or cached models, review
-the exact platform artifacts, preserve required license/copyright/NOTICE files,
-provide required corresponding source or source offers, and meet applicable
-replacement/relinking obligations. This summary does not replace upstream terms.
+Future distribution of prebuilt browser artifacts, native binaries, container
+images, or bundled model or tokenizer assets requires a fresh review of the
+exact artifacts and their terms. Preserve required license, copyright, and NOTICE
+files and meet applicable corresponding-source and relinking obligations.
 
 ## Classification
 
@@ -63,16 +65,19 @@ No such wheel or model is included in the tracked source tree.
 
 ## Frontend and bundled content
 
-All 366 external npm lock entries have declared license fields. Counts include
-platform variants and development dependencies: 313 MIT, 16 Apache-2.0, 13 ISC,
-12 MPL-2.0, 6 BSD-2-Clause, 2 BSD-3-Clause, and one each of 0BSD, BlueOak-1.0.0,
-Python-2.0 and CC-BY-4.0. This counts lock entries, not code shipped in a browser.
+The v0.4.0-alpha.1 npm snapshot has 367 external lock entries with declared
+licenses, including platform variants and development dependencies. In the
+inspected production build, 74 packages contributed browser JavaScript
+(73 MIT and one ISC, `@ungap/structured-clone`). Tailwind generated CSS and the
+build copied both Geist font files and their OFL notice. The source-only alpha
+includes the tracked fonts and notice alongside the application source.
 
 | Component | Class | License / action |
 | --- | --- | --- |
-| React, React DOM, React Router, Vite, Tailwind, react-markdown, remark-gfm and most tooling | A | Predominantly MIT; TypeScript and some tooling use Apache-2.0. Preserve applicable notices in any later built distribution. |
-| lightningcss 1.32.0 and platform packages | B | MPL-2.0; part of the build toolchain. Covered-code distribution and modifications carry MPL obligations. |
-| caniuse-lite 1.0.30001809 | B/C | CC-BY-4.0 data. Credit Can I Use contributors, retain the [license](https://github.com/browserslist/caniuse-lite/blob/main/LICENSE) and [source](https://github.com/browserslist/caniuse-lite), and identify changes when redistributing/adapting the data. Not assumed to be present in the runtime bundle merely because it is in the lockfile. |
+| React, React DOM, React Router, react-markdown, and remark-gfm | A | MIT; these packages or their runtime modules contributed browser JavaScript in the inspected build. Preserve applicable notices in any later built distribution. |
+| Tailwind, Vite, TypeScript, and other build tools | A | Tailwind and Vite are MIT. TypeScript and some other tools use Apache-2.0. Review the generated CSS and the build output for applicable notices before redistribution. |
+| lightningcss 1.32.0 and platform packages | B | MPL-2.0; used by the build toolchain, outside the inspected browser JavaScript. Covered-code distribution and modifications carry MPL obligations. |
+| caniuse-lite 1.0.30001809 | B/C | CC-BY-4.0 build-time data, outside the inspected browser JavaScript. Credit Can I Use contributors, retain the [license](https://github.com/browserslist/caniuse-lite/blob/main/LICENSE) and [source](https://github.com/browserslist/caniuse-lite), and identify changes when redistributing or adapting the data. |
 | Geist Sans / Geist Mono variable fonts | B | SIL OFL-1.1. Copyright 2024 The Geist Project Authors. The full copyright and license are preserved in [frontend/public/fonts/OFL.txt](frontend/public/fonts/OFL.txt), alongside the two self-hosted WOFF2 files. Retain this file when distributing the fonts; comply with OFL naming and redistribution conditions. |
 | Contributor Covenant adaptation | B/C | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) adapts version 3.0, licensed CC-BY-SA-4.0 by the Organization for Ethical Source. Attribution and a description of the reporting/role adaptations are included there. The adapted document remains under CC-BY-SA-4.0. |
 

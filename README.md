@@ -53,7 +53,8 @@ The first public alpha is planned as **v0.4.0-alpha.1**. It is an early,
 source-only release for local and self-hosted evaluation. APIs, the database
 schema, and migrations may evolve. Authentication and role-based access control
 are absent, so keep the development stack on a trusted machine or network.
-Prebuilt CorpusDelta container images are outside the initial release scope.
+The alpha excludes prebuilt container images, native binaries, and bundled
+models or tokenizers.
 
 ## Quick Start
 
@@ -165,11 +166,12 @@ stack off untrusted public networks. See the [security policy](SECURITY.md).
 
 ## License
 
-CorpusDelta source is licensed under [Apache-2.0](LICENSE). Third-party
-dependencies, model weights, and assets retain their own terms. Models are
-downloaded separately. The source-only alpha does not clear redistribution of
-third-party binaries, images, or weights. See
-[Third-party notices](THIRD_PARTY_NOTICES.md).
+CorpusDelta source is licensed under Apache-2.0. The [root LICENSE](LICENSE)
+contains the full license text.
+Third-party dependencies, models, tokenizers, and assets retain their own terms.
+Apache-2.0 grants no rights to documents or data you upload or process. You must
+have the appropriate rights to process them. See
+[Third-party notices](THIRD_PARTY_NOTICES.md) for the relevant upstream terms.
 
 ## Contributing and project direction
 
